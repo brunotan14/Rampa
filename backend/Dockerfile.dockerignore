@@ -9,6 +9,7 @@
 !backend/rel/
 !shared/scanner-contract.schema.json
 !shared/wcag/
+!shared/axe/
 !frontend/
 !infra/docker-compose.prod.yml
 

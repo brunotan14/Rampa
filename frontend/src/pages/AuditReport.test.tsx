@@ -1,9 +1,20 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { stubApi } from "../../test/api";
+import { apiError, stubApi, type Handler } from "../../test/api";
 import { FakeSocket } from "../../test/fakeSocket";
-import { AUDIT_ID, FINDING_ID, WCAG_CRITERIA_PATH, auditSummary, progress, wcagCatalog } from "../../test/fixtures";
-import { axeViolations, renderRoute } from "../../test/render";
+import {
+  AUDIT_ID,
+  AXE_COLOR_CONTRAST,
+  AXE_IMAGE_ALT,
+  AXE_MESSAGES_PATH,
+  FINDING_ID,
+  WCAG_CRITERIA_PATH,
+  auditSummary,
+  axeMessages,
+  progress,
+  wcagCatalog,
+} from "../../test/fixtures";
+import { axeViolations, jsonResponse, renderRoute } from "../../test/render";
 import type { AuditSummary } from "../api/types";
 import { SUMMARY_RETRIES, SUMMARY_RETRY_MS } from "./AuditReport";
 
@@ -237,5 +248,93 @@ describe("Relatório resumido (RF-RA005)", () => {
     done = true;
     await userEvent.click(within(error).getByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText("Problemas confirmados", { selector: "dt" })).toBeInTheDocument();
+  });
+});
+
+// --- Mensagens do axe em português no top 5 (RF-RA007, feature 003) -----------------------
+
+const SAMPLE_AI = "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c1";
+const SAMPLE_CONTRAST = "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
+
+/** Top 5 com as três situações de origem da amostra: axe, ausente (backend anterior) e IA. */
+function withSources() {
+  const [alt, contrast] = completed().top_issues;
+  return completed({
+    top_issues: [
+      { ...alt!, source: "axe" },
+      { ...contrast!, help: "Elements must meet minimum color contrast ratio thresholds" },
+      { ...alt!, source: "ai", help: "Imagem com texto alternativo genérico", severity: "moderate", sample_finding_id: SAMPLE_AI },
+    ],
+  });
+}
+
+function topItems() {
+  const top = screen.getByRole("heading", { level: 2, name: "Os problemas mais frequentes" }).closest("section")!;
+  return within(top).getAllByRole("listitem");
+}
+
+const detailsLink = (item: HTMLElement) => within(item).getByRole("link", { name: /^Ver detalhes do problema/ });
+
+describe("Top 5 com as mensagens do axe (RF-RA007, CA2.1, CA3.2)", () => {
+  it("traduz só a amostra do axe; sem source, o help em inglês marcado; da IA, o título próprio em português", async () => {
+    const { container } = await open(withSources(), { [AXE_MESSAGES_PATH]: axeMessages() });
+    await vi.waitFor(() => expect(within(topItems()[0]!).getByRole("heading", { level: 3 })).toHaveTextContent(AXE_IMAGE_ALT.title));
+    const [axe, unknown, ai] = topItems();
+
+    expect(within(axe!).getByRole("heading", { level: 3 })).toHaveTextContent(`1º: ${AXE_IMAGE_ALT.title}`);
+    expect(axe!.querySelector("[lang]")).toBeNull();
+    expect(detailsLink(axe!)).toHaveAccessibleName(`Ver detalhes do problema ${AXE_IMAGE_ALT.title}`);
+    expect(detailsLink(axe!)).toHaveAttribute("href", `/auditorias/${AUDIT_ID}/problemas/${FINDING_ID}`);
+
+    // Backend anterior (sem `source`): não traduz, mesmo com a regra no catálogo.
+    const english = "Elements must meet minimum color contrast ratio thresholds";
+    expect(within(unknown!).getByRole("heading", { level: 3 })).toHaveTextContent(`2º: ${english}`);
+    expect(unknown).not.toHaveTextContent(AXE_COLOR_CONTRAST.title);
+    expect(within(unknown!).getByRole("heading", { level: 3 }).querySelector('[lang="en"]')).toHaveTextContent(english);
+    expect(detailsLink(unknown!)).toHaveAccessibleName(`Ver detalhes do problema ${english}`);
+    expect(detailsLink(unknown!)).toHaveAttribute("href", `/auditorias/${AUDIT_ID}/problemas/${SAMPLE_CONTRAST}`);
+
+    // Outra origem com o mesmo rule_id: o título da amostra, em português, sem lang="en".
+    expect(within(ai!).getByRole("heading", { level: 3 })).toHaveTextContent("3º: Imagem com texto alternativo genérico");
+    expect(ai!.querySelector("[lang]")).toBeNull();
+    expect(detailsLink(ai!)).toHaveAccessibleName("Ver detalhes do problema Imagem com texto alternativo genérico");
+    expect(detailsLink(ai!)).toHaveAttribute("href", `/auditorias/${AUDIT_ID}/problemas/${SAMPLE_AI}`);
+    // Severidade e contagens continuam.
+    expect(axe).toHaveTextContent("Crítico");
+    expect(axe).toHaveTextContent("Em 1 página · 2 ocorrências · WCAG 1.1.1");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each<[string, Handler]>([
+    ["404", () => new Response("Not Found", { status: 404 })],
+    ["500", () => apiError(500, "internal_error", "Erro.")],
+    ["falha de rede", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["200 fora do contrato", { messages: "nada" }],
+  ])("CA3.1: catálogo com %s: a amostra do axe fica com o help em inglês marcado, sem erro na tela", async (_case, messages) => {
+    await open(withSources(), { [AXE_MESSAGES_PATH]: messages });
+    const [axe] = topItems();
+    expect(within(axe!).getByRole("heading", { level: 3 }).querySelector('[lang="en"]')).toHaveTextContent(
+      "Images must have alternative text",
+    );
+    expect(detailsLink(axe!)).toHaveAccessibleName("Ver detalhes do problema Images must have alternative text");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("CA3.1: o catálogo chega com o foco no link do top 5: mesmo link, nome traduzido, foco mantido", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await open(withSources(), {
+      [AXE_MESSAGES_PATH]: async () => {
+        await gate;
+        return jsonResponse(axeMessages());
+      },
+    });
+    const link = detailsLink(topItems()[0]!);
+    expect(link).toHaveAccessibleName("Ver detalhes do problema Images must have alternative text");
+    act(() => link.focus());
+    await act(async () => release());
+    await vi.waitFor(() => expect(link).toHaveAccessibleName(`Ver detalhes do problema ${AXE_IMAGE_ALT.title}`));
+    expect(detailsLink(topItems()[0]!)).toBe(link);
+    expect(link).toHaveFocus();
   });
 });

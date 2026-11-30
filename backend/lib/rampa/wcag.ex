@@ -11,11 +11,13 @@ defmodule Rampa.Wcag do
   a release não precisa dos arquivos em tempo de execução. Por isso o build do backend precisa
   de `shared/` ao lado de `backend/` (no Docker, `COPY shared/wcag/ /app/shared/wcag/` antes do
   `mix compile`). Mudou um dos três arquivos, o módulo é recompilado (`@external_resource`).
+  O carregamento é o comum aos catálogos compilados (`Rampa.CompiledCatalog`).
   Correção de texto chega pelo deploy normal, sem migration (FR-016).
 
   O corpo de `GET /api/wcag/criteria` também é codificado na compilação (`body/0`).
   """
 
+  alias Rampa.CompiledCatalog
   alias Rampa.Wcag.Catalog
 
   @criteria_path Path.join(Catalog.dir(), "criteria.pt-BR.json")
@@ -24,16 +26,9 @@ defmodule Rampa.Wcag do
   @external_resource @emag_path
   @external_resource Catalog.schema_path()
 
-  @catalog (case Catalog.build(Catalog.read!(@criteria_path), Catalog.read!(@emag_path)) do
-              {:ok, catalog} ->
-                catalog
-
-              {:error, errors} ->
-                raise CompileError,
-                  description:
-                    "conteúdo dos critérios WCAG inválido em #{Catalog.dir()}:\n" <>
-                      Enum.map_join(errors, "\n", &"  * #{&1}")
-            end)
+  @catalog Catalog.read!(@criteria_path)
+           |> Catalog.build(Catalog.read!(@emag_path))
+           |> CompiledCatalog.unwrap!("conteúdo dos critérios WCAG inválido em #{Catalog.dir()}")
 
   @criteria @catalog.criteria
   @by_id Map.new(@criteria, &{&1.id, &1})

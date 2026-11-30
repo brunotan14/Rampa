@@ -1,8 +1,19 @@
 // Hooks finos sobre o cliente da API, um por endpoint do relatório (PRD §9).
 import { queryOptions, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { axeCatalogFrom } from "../axeMessages";
 import { catalogFrom } from "../criteria";
-import { createAudit, getAudit, getFinding, getPage, getWcagCriteria, isApiError, listFindings, listPages } from "./client";
+import {
+  createAudit,
+  getAudit,
+  getAxeMessages,
+  getFinding,
+  getPage,
+  getWcagCriteria,
+  isApiError,
+  listFindings,
+  listPages,
+} from "./client";
 import { isRunning } from "../report";
 import { queryKeys } from "./queryKeys";
 import type { CreateAuditRequest, FindingsFilters } from "./types";
@@ -101,6 +112,32 @@ export function usePrefetchWcagCriteria(enabled = true) {
   const queryClient = useQueryClient();
   useEffect(() => {
     if (enabled) void queryClient.prefetchQuery(wcagCriteriaQuery);
+  }, [enabled, queryClient]);
+}
+
+// Mesma política do catálogo WCAG: uma busca por sessão, sem novas tentativas. Na falha (404,
+// 5xx, rede, corpo fora do contrato) as telas mostram os textos originais do axe (FR-004).
+const axeMessagesQuery = queryOptions({
+  queryKey: queryKeys.axeMessages,
+  queryFn: ({ signal }) => getAxeMessages({ signal }),
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+});
+
+/**
+ * Mensagens do axe em português (RF-RA007), já como `AxeCatalog` (procura por `rule_id`). Quem
+ * usa passa `data` (ou `undefined`, enquanto carrega ou na falha) a `src/axeMessages.ts`.
+ */
+export function useAxeMessages() {
+  return useQuery({ ...axeMessagesQuery, select: axeCatalogFrom });
+}
+
+/** Busca as mensagens do axe antes de alguém precisar delas (rotas do relatório). */
+export function usePrefetchAxeMessages(enabled = true) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (enabled) void queryClient.prefetchQuery(axeMessagesQuery);
   }, [enabled, queryClient]);
 }
 

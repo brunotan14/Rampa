@@ -1,6 +1,8 @@
 // Dados de exemplo nos formatos dos contratos (tipos gerados), para os testes.
 import type {
   AuditSummary,
+  AxeMessage,
+  AxeMessagesResponse,
   ChannelProgress,
   Finding,
   FindingDetail,
@@ -182,4 +184,38 @@ export function wcagCatalog(extra: WcagCriterion[] = []): WcagCriteriaResponse {
       ...extra,
     ],
   };
+}
+
+// --- Mensagens do axe em português (`GET /api/axe/messages`) -------------------------------
+
+export const AXE_MESSAGES_PATH = "/api/axe/messages";
+
+/** Textos do catálogo revisado (shared/axe/messages.pt-BR.json) das regras usadas nos testes. */
+export const AXE_IMAGE_ALT: AxeMessage = {
+  rule_id: "image-alt",
+  title: "Texto alternativo das imagens",
+  how_to_fix:
+    'Dê a cada <img> um alt que transmita a mesma informação da imagem, em poucas palavras. Imagem só decorativa leva alt vazio (alt="") ou role="presentation". Quem usa leitor de tela ouve o alt no lugar da imagem.',
+};
+export const AXE_COLOR_CONTRAST: AxeMessage = {
+  rule_id: "color-contrast",
+  title: "Contraste de cor do texto",
+  how_to_fix:
+    "Aumente o contraste entre o texto e o fundo: o mínimo é 4,5:1 para texto normal e 3:1 para texto grande (24 px, ou 18,66 px em negrito). Escureça o texto ou clareie o fundo. Com fundo de imagem ou gradiente, meça o contraste no ponto mais claro e no mais escuro.",
+};
+export const AXE_HTML_HAS_LANG: AxeMessage = {
+  rule_id: "html-has-lang",
+  title: "Idioma da página",
+  how_to_fix:
+    'Inclua o atributo lang no elemento <html>, com o idioma principal da página, como lang="pt-BR". Com ele, o leitor de tela pronuncia o texto com as regras do idioma certo.',
+};
+export const AXE_LINK_NAME: AxeMessage = {
+  rule_id: "link-name",
+  title: "Texto dos links",
+  how_to_fix: "Dê a cada link um texto que diga o destino: o texto do próprio link, o alt da imagem dentro dele, aria-label ou aria-labelledby.",
+};
+
+/** Catálogo simulado, em ordem de `rule_id`, sem `document-title` (regra ausente, CA3.1). */
+export function axeMessages(messages: AxeMessage[] = [AXE_COLOR_CONTRAST, AXE_HTML_HAS_LANG, AXE_IMAGE_ALT, AXE_LINK_NAME]): AxeMessagesResponse {
+  return { content_version: "5c124158d2b5", messages };
 }

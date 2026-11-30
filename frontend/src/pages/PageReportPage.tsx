@@ -3,6 +3,7 @@
 // por severidade e duas abas: "Problemas" (com filtros de severidade, origem, critério WCAG e
 // revisão na URL, pela API de achados) e "Aprovados" (regras do axe que passaram, selo
 // "Aprovado" por regra, nunca "página acessível"). A aba também fica na URL (`?aba=aprovados`).
+// Os títulos das regras do axe vêm em português quando as mensagens chegam (`src/axeMessages.ts`).
 //
 // Leitor de tela: a contagem de problemas é a única região viva (`status`), falada quando os
 // filtros mudam o resultado; aplicar o filtro não move o foco. "Mostrar mais problemas" leva o
@@ -12,11 +13,12 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Tab, TabList, TabPanel, Tabs, type Key } from "react-aria-components";
 import { useParams, useSearchParams } from "react-router";
-import { useFindings, usePage, useWcagCriteria } from "../api/hooks";
+import { useAxeMessages, useFindings, usePage, useWcagCriteria } from "../api/hooks";
 import type { PageDetail } from "../api/types";
-import { AxeText } from "../components/AxeText";
+import { ruleTitle } from "../axeMessages";
 import { Button } from "../components/Button";
 import { FindingGroup, findingLinkId, groupFindings } from "../components/FindingGroup";
+import { FindingTitle } from "../components/FindingTitle";
 import { Icon } from "../components/Icon";
 import { PageStatus } from "../components/PageStatus";
 import { SeverityBadge } from "../components/SeverityBadge";
@@ -201,6 +203,7 @@ function FindingsPanel({
   const filtered = hasFindingFilters(filters);
   const findings = useFindings(auditId, toApiFilters(pageId, filters), { refetchInterval });
   const catalog = useWcagCriteria();
+  const messages = useAxeMessages();
   const all = findings.data?.pages.flatMap((p) => p.data) ?? [];
   const total = findings.data?.pages[0]?.total ?? null;
   // Depois de "Mostrar mais", o foco vai para o primeiro elemento novo da lista. A posição dele
@@ -264,7 +267,7 @@ function FindingsPanel({
           {total !== null && <p className="rp-caption">{t.report.page.showing(all.length, total)}</p>}
           <div className="rp-findings__list">
             {groupFindings(all).map((group) => (
-              <FindingGroup key={group.key} auditId={auditId} group={group} catalog={catalog.data} />
+              <FindingGroup key={group.key} auditId={auditId} group={group} catalog={catalog.data} messages={messages.data} />
             ))}
           </div>
           {findings.isFetchNextPageError && (
@@ -428,6 +431,7 @@ function FindingFilterForm({
 
 function PassedPanel({ page }: { page: PageDetail }) {
   const catalog = useWcagCriteria();
+  const messages = useAxeMessages();
   const rules = page.passed_rules;
   if (rules === null) {
     return (
@@ -453,7 +457,7 @@ function PassedPanel({ page }: { page: PageDetail }) {
           <li key={rule.rule_id} className="rp-passed__item">
             <SeverityBadge level="sucesso" />
             <span className="rp-passed__text">
-              <AxeText className="rp-passed__help">{rule.help}</AxeText>
+              <FindingTitle className="rp-passed__help" title={ruleTitle(rule, "passed", messages.data)} />
               <span className="rp-caption">
                 <code>{rule.rule_id}</code>
                 {t.report.separator}

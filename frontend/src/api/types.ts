@@ -26,6 +26,9 @@ export type WcagCriteriaResponse = Schemas["WcagCriteriaResponse"];
 export type WcagCriterion = Schemas["WcagCriterion"];
 export type WcagLevel = WcagCriterion["level"];
 export type WcagSource = Schemas["WcagSource"];
+/** Títulos e orientações das regras do axe em português (`GET /api/axe/messages`). */
+export type AxeMessagesResponse = Schemas["AxeMessagesResponse"];
+export type AxeMessage = Schemas["AxeMessage"];
 
 /** Severidade com os nomes do axe, como a API manda. Na interface, ver `src/severity.ts`. */
 export type ApiSeverity = Finding["severity"];

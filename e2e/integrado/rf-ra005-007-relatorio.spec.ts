@@ -14,6 +14,7 @@ import {
   createAudit,
   fixtureUrl,
   getAudit,
+  getAxeMessages,
   getFinding,
   getPage,
   listFindings,
@@ -21,7 +22,9 @@ import {
   newClientIp,
   waitForAuditEnd,
   type AuditSummary,
+  type AxeCatalog,
   type Finding,
+  type TopIssue,
 } from "./support/api.js";
 import { openBrowserPage } from "./support/browser.js";
 import { attachObserved, requireObserved, requirement } from "./support/evidence.js";
@@ -59,8 +62,6 @@ const DETAIL_ELEMENT = "RF-RA007: Elemento afetado: seletor, trecho de HTML e re
 const A11Y =
   "RNF-RA001: Acessibilidade da própria interface: WCAG 2.2 AA. CI falha com qualquer violação do axe nas telas do Rampa.";
 
-/** Texto do link de cada elemento afetado, antes do seletor (ou de "Elemento sem seletor"). */
-const ELEMENT_LINK = "Ver o problema no elemento";
 const NO_SELECTOR = "Elemento sem seletor";
 
 test.describe.configure({ mode: "serial" });
@@ -98,34 +99,52 @@ function countText(n: number, filtered: boolean): string {
   return `${n} ${n === 1 ? "problema" : "problemas"}${filtered ? " com estes filtros." : "."}`;
 }
 
-/** O que vem depois de "Ver o problema no elemento" em cada link da lista, em ordem alfabética. */
+function findingLinks(page: Page): Locator {
+  const path = `/auditorias/${report.id}/problemas/`;
+  return page.getByRole("tabpanel").getByRole("link").and(page.locator(`[href^="${path}"]`));
+}
+
+/** Seletor mostrado em cada link de achado, em ordem alfabética. */
 async function shownSelectors(page: Page): Promise<string[]> {
-  const links = page.getByRole("link", { name: new RegExp(`^${ELEMENT_LINK} `) });
-  const texts = await links.evaluateAll((all) => all.map((a) => (a.textContent ?? "").replace(/\s+/g, " ").trim()));
-  return texts.map((text) => text.slice(ELEMENT_LINK.length).trim()).sort();
+  const selectors = await findingLinks(page).evaluateAll(
+    (links, noSelector) =>
+      links.map((link) => {
+        const selector = link.querySelector("code")?.textContent?.replace(/\s+/g, " ").trim();
+        if (selector !== undefined) return selector;
+        return link.textContent?.includes(noSelector) ? noSelector : "";
+      }),
+    NO_SELECTOR,
+  );
+  return selectors.sort();
 }
 
 const selectorsOf = (findings: Finding[]) => findings.map((f) => f.selector ?? NO_SELECTOR).sort();
 
 /** O link de um achado na lista da página, pelo endereço exato do detalhe. */
 function findingLink(page: Page, findingId: string): Locator {
-  return page
-    .getByRole("link", { name: new RegExp(`^${ELEMENT_LINK} `) })
-    .and(page.locator(`[href="/auditorias/${report.id}/problemas/${findingId}"]`));
+  return findingLinks(page).and(page.locator(`[href="/auditorias/${report.id}/problemas/${findingId}"]`));
+}
+
+function reportRuleTitle(issue: Pick<TopIssue, "rule_id" | "source" | "help">, catalog: AxeCatalog): string {
+  const translated = issue.source === "axe" ? catalog.messages.find((entry) => entry.rule_id === issue.rule_id) : undefined;
+  return translated?.title ?? issue.help ?? `Regra ${issue.rule_id}`;
 }
 
 test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", () => {
   test(
     "RF-RA005: resumo com os totais confirmados × para confirmar, o top 5 e o aviso fixo iguais aos da API",
     { annotation: [requirement(TOTALS), requirement(TOP5), requirement(DISCLAIMER)] },
-    async ({ browser }, testInfo) => {
+    async ({ browser, request }, testInfo) => {
       const { id, audit } = report;
+      const catalog = await getAxeMessages(request);
+      const expectedHeadings = audit.top_issues.map((issue, index) => `${index + 1}º: ${reportRuleTitle(issue, catalog)}`);
       await withBrowserPage(browser, async (page) => {
         await page.goto(`/auditorias/${id}`);
         await expect(page.getByRole("heading", { level: 1, name: `Relatório de ${HOST}` })).toBeVisible();
         const table = page.getByRole("table", { name: "Problemas confirmados e para confirmar, por severidade" });
         const rows = await table.getByRole("row").allInnerTexts();
         const top = page.getByRole("region", { name: "Os problemas mais frequentes" }).getByRole("listitem");
+        await expect(top.getByRole("heading", { level: 3 })).toHaveText(expectedHeadings);
         const topShown = await top.evaluateAll((items) =>
           items.map((item) => ({
             heading: item.querySelector("h3")?.textContent?.trim() ?? "",
@@ -151,7 +170,6 @@ test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", 
           const shown = topShown[index]!;
           const pages = `Em ${issue.pages_affected} ${issue.pages_affected === 1 ? "página" : "páginas"}`;
           const occurrences = `${issue.occurrences} ${issue.occurrences === 1 ? "ocorrência" : "ocorrências"}`;
-          expect(shown.heading).toBe(`${index + 1}º: ${issue.help ?? `Regra ${issue.rule_id}`}`);
           expect(shown.text).toContain(screenTexts.severity[issue.severity]);
           expect(shown.text).toContain(`${pages} · ${occurrences}`);
           expect(shown.href).toBe(`/auditorias/${id}/problemas/${issue.sample_finding_id}`);
@@ -305,7 +323,10 @@ test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", 
     { annotation: [requirement(DETAIL_SEVERITY), requirement(DETAIL_ELEMENT)] },
     async ({ browser, request }, testInfo) => {
       const { id, pageId } = report;
-      const findings = await listFindings(request, id, { filters: { page_id: pageId } });
+      const [findings, catalog] = await Promise.all([
+        listFindings(request, id, { filters: { page_id: pageId } }),
+        getAxeMessages(request),
+      ]);
       await withBrowserPage(browser, async (page) => {
         // O primeiro pelo caminho de quem usa: o link do elemento na lista da página.
         await page.goto(`/auditorias/${id}/paginas/${pageId}`);
@@ -316,7 +337,7 @@ test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", 
         for (const [index, finding] of findings.entries()) {
           const api = await getFinding(request, id, finding.id);
           if (index > 0) await page.goto(`/auditorias/${id}/problemas/${finding.id}`);
-          await expect(page.getByRole("heading", { level: 1 })).toHaveText(api.help ?? `Regra ${api.rule_id}`);
+          await expect(page.getByRole("heading", { level: 1 })).toHaveText(reportRuleTitle(api, catalog));
           const aside = page.getByRole("complementary", { name: "Detalhes do problema" });
           const definition = (term: string) => aside.locator("dt", { hasText: term }).locator("xpath=following-sibling::dd[1]");
           const shown = {
@@ -391,9 +412,12 @@ test.describe("RNF-RA001: telas do relatório com dados reais", () => {
         const { id, pageId } = report;
         // O achado que pede confirmação mostra também o selo de revisão.
         const [review] = await listFindings(request, id, { filters: { page_id: pageId, needs_review: true } });
-        const finding = await getFinding(request, id, review!.id);
+        const [finding, catalog] = await Promise.all([
+          getFinding(request, id, review!.id),
+          getAxeMessages(request),
+        ]);
         const path = screen.path({ id, pageId, findingId: finding.id });
-        const h1Name = screen.h1(finding.help ?? `Regra ${finding.rule_id}`);
+        const h1Name = screen.h1(reportRuleTitle(finding, catalog));
 
         await withBrowserPage(browser, async (page) => {
           const open = async () => {

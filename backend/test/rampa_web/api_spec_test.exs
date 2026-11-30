@@ -16,6 +16,7 @@ defmodule RampaWeb.ApiSpecTest do
 
   alias OpenApiSpex.{Reference, Response}
   alias Rampa.Audits.{Limits, Page, ScanPageJob}
+  alias Rampa.AxeMessages.Catalog, as: AxeCatalog
   alias Rampa.ErrorCodes
   alias Rampa.Repo
   alias Rampa.Scanner.ClientMock
@@ -36,7 +37,7 @@ defmodule RampaWeb.ApiSpecTest do
   defp create(conn, body), do: post(conn, ~p"/api/audits", body)
 
   describe "a especificação" do
-    test "é servida em /api/openapi.json com as oito rotas", %{conn: conn} do
+    test "é servida em /api/openapi.json com as nove rotas", %{conn: conn} do
       spec = conn |> get("/api/openapi.json") |> json_response(200)
 
       assert spec["openapi"] =~ ~r/^3\./
@@ -45,7 +46,7 @@ defmodule RampaWeb.ApiSpecTest do
       assert Map.keys(spec["paths"]) |> Enum.sort() ==
                ~w(/api/audits /api/audits/{audit_id}/findings /api/audits/{audit_id}/findings/{id}
                   /api/audits/{audit_id}/pages /api/audits/{audit_id}/pages/{id}
-                  /api/audits/{id} /api/health /api/wcag/criteria)
+                  /api/audits/{id} /api/axe/messages /api/health /api/wcag/criteria)
     end
 
     test "documenta o Idempotency-Key, o Retry-After do 429 e o cursor", %{spec: spec} do
@@ -368,6 +369,40 @@ defmodule RampaWeb.ApiSpecTest do
       criterion = spec.components.schemas["WcagCriterion"]
       assert criterion.properties.level.enum == ~w(A AA AAA)
       assert criterion.properties.since.enum == ~w(2.0 2.1 2.2)
+    end
+  end
+
+  describe "GET /api/axe/messages" do
+    test "FR-001: 200 com o catálogo compilado", %{conn: conn, spec: spec} do
+      conn |> get(~p"/api/axe/messages") |> assert_operation_response("listAxeMessages")
+
+      # Os limites do OpenAPI vêm do schema do conteúdo (`shared/axe/`).
+      message = spec.components.schemas["AxeMessage"]
+      assert message.properties.rule_id.pattern == AxeCatalog.rule_id_pattern()
+      assert message.properties.title.maxLength == AxeCatalog.title_max_length()
+    end
+  end
+
+  describe "TopIssue.source (RF-RA007, specs/003-mensagens-axe-ptbr)" do
+    test "CA3.2: opcional, com o enum de origem do achado", %{spec: spec} do
+      top_issue = spec.components.schemas["TopIssue"]
+      finding = spec.components.schemas["Finding"]
+
+      refute :source in top_issue.required
+      assert top_issue.properties.source.enum == ~w(axe ai heuristic)
+      assert top_issue.properties.source.enum == finding.properties.source.enum
+    end
+
+    test "CA3.2: resumo com amostras de origens diferentes segue o contrato", %{conn: conn} do
+      page = page_fixture(%{status: :done})
+      finding_fixture(page, %{rule_id: "image-alt"})
+      finding_fixture(page, %{rule_id: "link-name", source: :heuristic, raw: nil})
+
+      conn = get(conn, ~p"/api/audits/#{page.audit_id}")
+      assert_operation_response(conn, "getAudit")
+
+      sources = conn |> json_response(200) |> Map.fetch!("top_issues") |> Enum.map(& &1["source"])
+      assert Enum.sort(sources) == ~w(axe heuristic)
     end
   end
 

@@ -2,9 +2,9 @@
 # (React) em `priv/static`: o app serve a interface, a API e o canal na mesma origem.
 #
 # Contexto de build: a RAIZ do repositório, porque o backend embute
-# `shared/scanner-contract.schema.json` (`Rampa.Scanner.Contract`) e `shared/wcag/`
-# (`Rampa.Wcag`) na compilação, e a imagem leva o build de `frontend/` e o
-# `infra/docker-compose.prod.yml` (lido pelo `infra/deploy.sh`):
+# `shared/scanner-contract.schema.json` (`Rampa.Scanner.Contract`), `shared/wcag/`
+# (`Rampa.Wcag`) e `shared/axe/` (`Rampa.AxeMessages`) na compilação, e a imagem leva o build
+# de `frontend/` e o `infra/docker-compose.prod.yml` (lido pelo `infra/deploy.sh`):
 #
 #   docker build -f backend/Dockerfile .                          # MIX_ENV=prod (deploy)
 #   docker build -f backend/Dockerfile --build-arg MIX_ENV=e2e .  # Compose de teste
@@ -58,10 +58,11 @@ COPY backend/config/config.exs backend/config/${MIX_ENV}.exs config/
 RUN mix deps.compile
 
 # `shared/` ao lado de `backend/`, como no repositório: o contrato do scanner
-# (`Rampa.Scanner.Contract`) e o conteúdo dos critérios WCAG (`Rampa.Wcag`), embutidos na
-# compilação.
+# (`Rampa.Scanner.Contract`), o conteúdo dos critérios WCAG (`Rampa.Wcag`) e as mensagens do
+# axe em português (`Rampa.AxeMessages`), embutidos na compilação.
 COPY shared/scanner-contract.schema.json /app/shared/
 COPY shared/wcag/ /app/shared/wcag/
+COPY shared/axe/ /app/shared/axe/
 COPY backend/priv priv
 COPY --from=frontend /build/frontend/dist priv/static
 COPY backend/lib lib
