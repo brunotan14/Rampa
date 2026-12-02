@@ -1,0 +1,50 @@
+{
+  "audit": {
+    "id": "abf34530-a532-4c1f-a019-29a13e2e5a2e",
+    "status": "completed",
+    "revision": 3,
+    "inserted_at": "2026-11-29T21:23:54Z",
+    "started_at": "2026-11-29T21:23:54Z",
+    "finished_at": "2026-11-29T21:23:55Z",
+    "start_url": "http://fixtures/img-sem-alt.html",
+    "page_limit": 1,
+    "pages_found": 1,
+    "pages_scanned": 1,
+    "totals_by_severity": {
+      "minor": 0,
+      "critical": 1,
+      "serious": 0,
+      "moderate": 0
+    }
+  },
+  "finding": {
+    "id": "8eb0176d-2eb8-4737-b696-d254d8d4c932",
+    "audit_id": "abf34530-a532-4c1f-a019-29a13e2e5a2e",
+    "inserted_at": "2026-11-29T21:23:55.977061Z",
+    "page": {
+      "id": "84dc77ff-06dc-4855-845a-3939166ce07e",
+      "title": "Imagem sem texto alternativo",
+      "url": "http://fixtures/img-sem-alt.html",
+      "final_url": "http://fixtures/img-sem-alt.html"
+    },
+    "page_id": "84dc77ff-06dc-4855-845a-3939166ce07e",
+    "rule_id": "image-alt",
+    "source": "axe",
+    "help": "Images must have alternative text",
+    "message": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+    "help_url": "https://dequeuniversity.com/rules/axe/4.14/image-alt?application=playwright",
+    "selector": "img",
+    "html_snippet": "<img src=\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22120%22%20height%3D%2280%22%3E%3Crect%20width%3D%22120%22%20height%3D%2280%22%20fill%3D%22%23336699%22%2F%3E%3C%2Fsvg%3E\" width=\"120\" height=\"80\">",
+    "axe_version": "4.14.0",
+    "wcag_criteria": [
+      "1.1.1"
+    ],
+    "severity": "critical",
+    "needs_review": false,
+    "nodes_total": 1,
+    "occurrences": {
+      "page": 1,
+      "audit": 1
+    }
+  }
+}

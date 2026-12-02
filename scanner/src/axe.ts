@@ -12,8 +12,15 @@ type AxeResults = Awaited<ReturnType<AxeBuilder["analyze"]>>;
 type RawRule = AxeResults["violations"][number];
 type RawNode = RawRule["nodes"][number];
 
+// A configuração única do axe na varredura. O teste de cobertura das mensagens em PT-BR
+// (`test/axe-messages-coverage.test.ts`) roda este mesmo builder para saber quais regras o
+// axe executa de fato.
+export function axeBuilder(page: Page): AxeBuilder {
+  return new AxeBuilder({ page }).withTags(AXE_TAGS);
+}
+
 export async function runAxe(page: Page): Promise<AxeFacts> {
-  const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  const results = await axeBuilder(page).analyze();
   return {
     version: results.testEngine.version,
     violations: results.violations.map(slimRule),

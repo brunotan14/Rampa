@@ -474,6 +474,8 @@ export const ptBR = {
       source: "Origem",
       elements: (n: number) => `Elementos afetados (${formatNumber(n)})`,
       elementPrefix: "Ver o problema no elemento",
+      /** Entre o seletor e o título do problema no nome do link ("… no elemento main > img: Texto alternativo das imagens"). */
+      elementTitleSeparator: ": ",
       noSelector: "Elemento sem seletor",
     },
     passed: {
@@ -502,6 +504,9 @@ export const ptBR = {
       },
       who: "Quem é afetado",
       fix: "Como corrigir",
+      // CA1.4: o axe não conseguiu decidir; a orientação da regra vale se a pessoa confirmar o
+      // problema na ocorrência. Vem antes da orientação, que fica num parágrafo próprio.
+      reviewGuidance: "Verifique o elemento e, se confirmar o problema, siga esta orientação:",
       axeSays: "O que o axe-core diz, em inglês:",
       docs: (rule: string) => `Regra ${rule} na documentação do axe-core (em inglês)`,
       aside: "Detalhes do problema",

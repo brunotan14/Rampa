@@ -1,6 +1,6 @@
 // Query keys do TanStack Query, num lugar só. Tudo de uma auditoria fica sob
-// `["audits", id]`: invalidar esse prefixo recarrega resumo, páginas e achados juntos. O
-// catálogo dos critérios WCAG fica fora dele: não muda com a auditoria.
+// `["audits", id]`: invalidar esse prefixo recarrega resumo, páginas e achados juntos. Os
+// catálogos (critérios WCAG e mensagens do axe) ficam fora dele: não mudam com a auditoria.
 import type { FindingsFilters } from "./types";
 
 export const queryKeys = {
@@ -16,4 +16,6 @@ export const queryKeys = {
   finding: (auditId: string, findingId: string) => ["audits", auditId, "finding", findingId] as const,
   /** Catálogo dos critérios WCAG: um só para a sessão, fora de `["audits"]`. */
   wcagCriteria: ["wcag-criteria"] as const,
+  /** Mensagens do axe em português: uma só para a sessão, fora de `["audits"]`. */
+  axeMessages: ["axe-messages"] as const,
 };

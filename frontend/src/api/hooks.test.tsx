@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { AUDIT_ID, PAGE_ID, WCAG_CRITERIA_PATH, auditSummary, wcagCatalog } from "../../test/fixtures";
+import { AUDIT_ID, AXE_MESSAGES_PATH, PAGE_ID, WCAG_CRITERIA_PATH, auditSummary, axeMessages, wcagCatalog } from "../../test/fixtures";
 import { jsonResponse, testQueryClient, withQueryClient } from "../../test/render";
 import {
   idempotencyScope,
@@ -9,6 +9,8 @@ import {
   useFindings,
   usePage,
   usePages,
+  useAxeMessages,
+  usePrefetchAxeMessages,
   usePrefetchWcagCriteria,
   useWcagCriteria,
 } from "./hooks";
@@ -204,5 +206,47 @@ describe("hooks da API", () => {
     renderHook(() => usePrefetchWcagCriteria(), { wrapper: withQueryClient(client) });
     await act(async () => {});
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("mensagens do axe (RF-RA007, feature 003)", () => {
+  it("useAxeMessages busca uma vez por sessão (staleTime e gcTime infinitos), sem novas tentativas, e procura por rule_id", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(axeMessages()));
+    const client = testQueryClient();
+    const wrapper = withQueryClient(client);
+    const first = renderHook(() => useAxeMessages(), { wrapper });
+    await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
+    expect(urls()).toEqual([AXE_MESSAGES_PATH]);
+    expect(first.result.current.data?.byRule.get("image-alt")?.title).toBe("Texto alternativo das imagens");
+
+    const query = client.getQueryCache().find({ queryKey: queryKeys.axeMessages })!;
+    expect(query.options.gcTime).toBe(Infinity);
+    expect(query.options.retry).toBe(false);
+    expect((query.observers[0]!.options as { staleTime?: unknown }).staleTime).toBe(Infinity);
+
+    // Outra tela usa o mesmo cache (o mesmo objeto), sem buscar de novo.
+    const data = first.result.current.data;
+    first.unmount();
+    const second = renderHook(() => useAxeMessages(), { wrapper });
+    expect(second.result.current.data).toBe(data);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("useAxeMessages com corpo fora do contrato: erro, sem dados (as telas mostram os textos originais)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ content_version: "x", messages: [{ rule_id: "image-alt" }] }));
+    const { result } = renderHook(() => useAxeMessages(), { wrapper: withQueryClient() });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.error).toMatchObject({ code: "unexpected_response" });
+  });
+
+  it("usePrefetchAxeMessages põe as mensagens no cache; desligado, não busca", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(axeMessages()));
+    const client = testQueryClient();
+    renderHook(() => usePrefetchAxeMessages(false), { wrapper: withQueryClient(client) });
+    await act(async () => {});
+    expect(fetchMock).not.toHaveBeenCalled();
+    renderHook(() => usePrefetchAxeMessages(), { wrapper: withQueryClient(client) });
+    await waitFor(() => expect(client.getQueryData(queryKeys.axeMessages)).toEqual(axeMessages()));
   });
 });

@@ -315,6 +315,22 @@ defmodule RampaWeb.AuditControllerTest do
       assert body["login_wall_pages"] == 0
     end
 
+    test "CA3.2: item do top 5 com a origem da amostra", %{conn: conn} do
+      page = page_fixture(%{status: :done})
+      sample = finding_fixture(page, %{rule_id: "image-alt", source: :ai, raw: nil})
+
+      body = conn |> get(~p"/api/audits/#{page.audit_id}") |> json_response(200)
+
+      assert [issue] = body["top_issues"]
+
+      assert Map.keys(issue) |> Enum.sort() ==
+               ~w(help occurrences pages_affected rule_id sample_finding_id severity source
+                  wcag_criteria)
+
+      assert %{"rule_id" => "image-alt", "source" => "ai", "help" => nil} = issue
+      assert issue["sample_finding_id"] == sample.id
+    end
+
     test "campos do resumo, sem o hash do IP nem a chave de idempotência", %{conn: conn} do
       audit =
         audit_fixture(%{requester_ip_hash: "segredo-hash", idempotency_key: "segredo-chave"})

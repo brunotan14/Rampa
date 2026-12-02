@@ -514,6 +514,7 @@ defmodule RampaWeb.Schemas.TopIssue do
   require OpenApiSpex
 
   alias OpenApiSpex.Schema
+  alias Rampa.Audits.Finding
 
   count = %Schema{type: :integer, minimum: 1}
 
@@ -549,6 +550,14 @@ defmodule RampaWeb.Schemas.TopIssue do
           type: :string,
           format: :uuid,
           description: "O achado mais grave da regra, para abrir o detalhe."
+        },
+        source: %Schema{
+          type: :string,
+          enum: Enum.map(Finding.sources(), &Atom.to_string/1),
+          description:
+            "Origem do achado de `sample_finding_id` (o mesmo que dá o `help`). Opcional: " <>
+              "versões anteriores do backend não o enviam. O cliente só aplica as mensagens " <>
+              "do axe em português (`GET /api/axe/messages`) quando é `axe`."
         }
       }
     },
@@ -959,6 +968,84 @@ defmodule RampaWeb.Schemas.WcagCriteriaResponse do
           }
         },
         data: %Schema{type: :array, items: RampaWeb.Schemas.WcagCriterion}
+      }
+    },
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.AxeMessage do
+  @moduledoc false
+  require OpenApiSpex
+
+  alias OpenApiSpex.Schema
+  alias Rampa.AxeMessages.Catalog
+
+  OpenApiSpex.schema(
+    %{
+      title: "AxeMessage",
+      description:
+        "Título e orientação em português de uma regra do axe (RF-RA007). O cliente cruza " <>
+          "pelo `rule_id` dos achados de origem `axe` e das regras aprovadas.",
+      type: :object,
+      required: [:rule_id, :title, :how_to_fix],
+      additionalProperties: false,
+      properties: %{
+        rule_id: %Schema{
+          type: :string,
+          pattern: Catalog.rule_id_pattern(),
+          maxLength: Catalog.rule_id_max_length(),
+          example: "image-alt"
+        },
+        title: %Schema{
+          type: :string,
+          minLength: 1,
+          maxLength: Catalog.title_max_length(),
+          description:
+            "Nome curto do que a regra verifica. Vale para o problema, para a ocorrência " <>
+              "que pede revisão e para a regra aprovada.",
+          example: "Texto alternativo das imagens"
+        },
+        how_to_fix: %Schema{
+          type: :string,
+          minLength: 1,
+          maxLength: Catalog.how_to_fix_max_length(),
+          description:
+            "Orientação de correção no nível da regra, sem afirmar que a ocorrência é um " <>
+              "problema certo. A orientação própria do achado (`how_to_fix`), quando houver, " <>
+              "tem precedência."
+        }
+      }
+    },
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.AxeMessagesResponse do
+  @moduledoc false
+  require OpenApiSpex
+
+  alias OpenApiSpex.Schema
+
+  OpenApiSpex.schema(
+    %{
+      title: "AxeMessagesResponse",
+      description:
+        "Catálogo das mensagens do axe em português do Brasil, uma por regra que o scanner " <>
+          "roda, em ordem crescente de `rule_id`, sem repetição. Conteúdo fixo, igual para " <>
+          "todas as auditorias, inclusive as gravadas antes dele.",
+      type: :object,
+      required: [:content_version, :messages],
+      additionalProperties: false,
+      properties: %{
+        content_version: %Schema{
+          type: :string,
+          pattern: "^[0-9a-f]{12}$",
+          description: "Muda quando um `rule_id`, título ou orientação do catálogo muda."
+        },
+        messages: %Schema{type: :array, items: RampaWeb.Schemas.AxeMessage}
       }
     },
     struct?: false,

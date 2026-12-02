@@ -28,6 +28,7 @@ defmodule RampaWeb.Router do
     get "/audits/:audit_id/findings/:id", FindingController, :show
 
     get "/wcag/criteria", WcagController, :index
+    get "/axe/messages", AxeMessagesController, :index
   end
 
   # Especificação OpenAPI (`RampaWeb.ApiSpec`), em todos os ambientes.

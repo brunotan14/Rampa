@@ -203,6 +203,61 @@
         "title": "AuditSummary",
         "type": "object"
       },
+      "AxeMessage": {
+        "additionalProperties": false,
+        "description": "Título e orientação em português de uma regra do axe (RF-RA007). O cliente cruza pelo `rule_id` dos achados de origem `axe` e das regras aprovadas.",
+        "properties": {
+          "how_to_fix": {
+            "description": "Orientação de correção no nível da regra, sem afirmar que a ocorrência é um problema certo. A orientação própria do achado (`how_to_fix`), quando houver, tem precedência.",
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rule_id": {
+            "example": "image-alt",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "title": {
+            "description": "Nome curto do que a regra verifica. Vale para o problema, para a ocorrência que pede revisão e para a regra aprovada.",
+            "example": "Texto alternativo das imagens",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "title",
+          "how_to_fix"
+        ],
+        "title": "AxeMessage",
+        "type": "object"
+      },
+      "AxeMessagesResponse": {
+        "additionalProperties": false,
+        "description": "Catálogo das mensagens do axe em português do Brasil, uma por regra que o scanner roda, em ordem crescente de `rule_id`, sem repetição. Conteúdo fixo, igual para todas as auditorias, inclusive as gravadas antes dele.",
+        "properties": {
+          "content_version": {
+            "description": "Muda quando um `rule_id`, título ou orientação do catálogo muda.",
+            "pattern": "^[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AxeMessage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "content_version",
+          "messages"
+        ],
+        "title": "AxeMessagesResponse",
+        "type": "object"
+      },
       "CreateAuditRefused": {
         "additionalProperties": false,
         "description": "Pedido recusado. `unsupported_scheme`: só http e https. `invalid_url`: endereço inválido, com credenciais ou acima de 2.048 caracteres. `blocked_address`: rede interna, nome interno ou porta fora de 80/443 (\"Este endereço não pode ser auditado\"). `unresolvable`: o domínio não existe. `invalid_page_limit`: fora de 1 a 25. `invalid_idempotency_key`: cabeçalho fora do formato ou repetido. `idempotency_key_reused`: a chave já foi usada por este IP, nas últimas 24 h, para outra URL (comparada depois de normalizada).",
@@ -1246,6 +1301,15 @@
             ],
             "type": "string"
           },
+          "source": {
+            "description": "Origem do achado de `sample_finding_id` (o mesmo que dá o `help`). Opcional: versões anteriores do backend não o enviam. O cliente só aplica as mensagens do axe em português (`GET /api/axe/messages`) quando é `axe`.",
+            "enum": [
+              "axe",
+              "ai",
+              "heuristic"
+            ],
+            "type": "string"
+          },
           "wcag_criteria": {
             "items": {
               "type": "string"
@@ -1880,6 +1944,30 @@
         "summary": "Resumo de uma auditoria",
         "tags": [
           "auditorias"
+        ]
+      }
+    },
+    "/api/axe/messages": {
+      "get": {
+        "callbacks": {},
+        "description": "Título e orientação de correção em português do Brasil para cada regra do axe, por `rule_id`. Sem parâmetros. O cliente busca uma vez por sessão e aplica só aos achados de origem `axe` e às regras aprovadas; regra ausente, ou qualquer falha, mostra os textos originais do axe.",
+        "operationId": "listAxeMessages",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AxeMessagesResponse"
+                }
+              }
+            },
+            "description": "Catálogo"
+          }
+        },
+        "summary": "Mensagens do axe em português",
+        "tags": [
+          "mensagens do axe"
         ]
       }
     },

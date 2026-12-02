@@ -122,6 +122,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/axe/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mensagens do axe em português
+         * @description Título e orientação de correção em português do Brasil para cada regra do axe, por `rule_id`. Sem parâmetros. O cliente busca uma vez por sessão e aplica só aos achados de origem `axe` e às regras aprovadas; regra ausente, ou qualquer falha, mostra os textos originais do axe.
+         */
+        get: operations["listAxeMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -239,6 +259,30 @@ export interface components {
             /** @description Até 5 regras com achados confirmados, por páginas afetadas, severidade e ocorrências. */
             top_issues: components["schemas"]["TopIssue"][];
             totals_by_severity: components["schemas"]["SeverityTotals"];
+        };
+        /**
+         * AxeMessage
+         * @description Título e orientação em português de uma regra do axe (RF-RA007). O cliente cruza pelo `rule_id` dos achados de origem `axe` e das regras aprovadas.
+         */
+        AxeMessage: {
+            /** @description Orientação de correção no nível da regra, sem afirmar que a ocorrência é um problema certo. A orientação própria do achado (`how_to_fix`), quando houver, tem precedência. */
+            how_to_fix: string;
+            /** @example image-alt */
+            rule_id: string;
+            /**
+             * @description Nome curto do que a regra verifica. Vale para o problema, para a ocorrência que pede revisão e para a regra aprovada.
+             * @example Texto alternativo das imagens
+             */
+            title: string;
+        };
+        /**
+         * AxeMessagesResponse
+         * @description Catálogo das mensagens do axe em português do Brasil, uma por regra que o scanner roda, em ordem crescente de `rule_id`, sem repetição. Conteúdo fixo, igual para todas as auditorias, inclusive as gravadas antes dele.
+         */
+        AxeMessagesResponse: {
+            /** @description Muda quando um `rule_id`, título ou orientação do catálogo muda. */
+            content_version: string;
+            messages: components["schemas"]["AxeMessage"][];
         };
         /**
          * CreateAuditRefused
@@ -641,6 +685,11 @@ export interface components {
              * @enum {string}
              */
             severity: "critical" | "serious" | "moderate" | "minor";
+            /**
+             * @description Origem do achado de `sample_finding_id` (o mesmo que dá o `help`). Opcional: versões anteriores do backend não o enviam. O cliente só aplica as mensagens do axe em português (`GET /api/axe/messages`) quando é `axe`.
+             * @enum {string}
+             */
+            source?: "axe" | "ai" | "heuristic";
             wcag_criteria: string[];
         };
         /**
@@ -977,6 +1026,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditNotFound"];
+                };
+            };
+        };
+    };
+    listAxeMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Catálogo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AxeMessagesResponse"];
                 };
             };
         };

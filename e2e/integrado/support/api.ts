@@ -44,6 +44,7 @@ export interface AuditSummary {
 
 export interface TopIssue {
   rule_id: string;
+  source?: FindingSource;
   help: string | null;
   severity: Severity;
   wcag_criteria: string[];
@@ -86,6 +87,7 @@ export interface PageDetail extends PageSummary {
 /** Um achado com o contexto do detalhe (`GET /api/audits/:id/findings/:finding_id`, RF-RA007). */
 export interface FindingDetail extends Finding {
   help: string | null;
+  help_url: string | null;
   page: { id: string; url: string; final_url: string | null; title: string | null };
 }
 
@@ -273,6 +275,18 @@ export async function getWcagCriteria(request: APIRequestContext): Promise<WcagC
   const response = await request.get(`${env.apiUrl}/api/wcag/criteria`);
   expect(response.status(), `GET /api/wcag/criteria: ${await response.text()}`).toBe(200);
   return (await response.json()) as WcagCatalog;
+}
+
+export interface AxeCatalog {
+  content_version: string;
+  messages: { rule_id: string; title: string; how_to_fix: string }[];
+}
+
+/** `GET /api/axe/messages`: os textos revisados que o relatório aplica na leitura. */
+export async function getAxeMessages(request: APIRequestContext): Promise<AxeCatalog> {
+  const response = await request.get(`${env.apiUrl}/api/axe/messages`);
+  expect(response.status(), `GET /api/axe/messages: ${await response.text()}`).toBe(200);
+  return (await response.json()) as AxeCatalog;
 }
 
 /**

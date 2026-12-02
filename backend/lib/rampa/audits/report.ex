@@ -72,7 +72,8 @@ defmodule Rampa.Audits.Report do
           severity: Finding.severity(),
           pages_affected: pos_integer(),
           occurrences: pos_integer(),
-          sample_finding_id: Ecto.UUID.t()
+          sample_finding_id: Ecto.UUID.t(),
+          source: Finding.source()
         }
 
   @type summary :: %{
@@ -116,7 +117,10 @@ defmodule Rampa.Audits.Report do
   Top #{@top_issues_limit}: regras com achados confirmados, por páginas afetadas
   (decrescente), severidade mais grave, ocorrências (decrescente) e `rule_id`. A severidade
   é a mais grave entre os achados da regra; `sample_finding_id` é o achado mais grave (o
-  primeiro gravado no empate), para o link "Ver detalhes técnicos".
+  primeiro gravado no empate), para o link "Ver detalhes técnicos"; `source` é a origem
+  desse mesmo achado (RF-RA007, `specs/003-mensagens-axe-ptbr`): o cliente só traduz o
+  título pelo catálogo do axe quando a amostra é do axe. A regra junta todas as origens com
+  o mesmo `rule_id`, então `help`, `wcag_criteria` e `source` vêm todos da amostra.
   """
   @spec summary(String.t()) :: {:ok, summary()} | {:error, :audit_not_found}
   def summary(id) do
@@ -184,6 +188,7 @@ defmodule Rampa.Audits.Report do
       limit: 1,
       select: %{
         id: f.id,
+        source: f.source,
         help: fragment("?->>'help'", f.raw),
         wcag_criteria: f.wcag_criteria
       }
@@ -215,7 +220,8 @@ defmodule Rampa.Audits.Report do
       severity: Enum.at(@severities, issue.severity_rank),
       pages_affected: issue.pages_affected,
       occurrences: issue.occurrences,
-      sample_finding_id: sample.id
+      sample_finding_id: sample.id,
+      source: sample.source
     }
   end
 

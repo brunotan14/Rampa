@@ -1,12 +1,12 @@
-// Título de um problema: o resumo da regra no axe (`help`) ou, sem ele, "Regra <id>".
-import type { Finding } from "../api/types";
-import { t } from "../i18n";
-import { AxeText } from "./AxeText";
+// Título de uma regra (achado, top 5, aprovada), já resolvido por `ruleTitle` (src/axeMessages.ts).
+// É sempre o mesmo `span`: quando as mensagens em português chegam, só o texto e o `lang` mudam,
+// sem desmontar nada (o link ou o título em volta mantém o foco, CA3.1).
+import type { RuleTitle } from "../axeMessages";
 
-export function findingTitleText(finding: Pick<Finding, "help" | "rule_id">): string {
-  return finding.help ?? t.report.finding.ruleTitle(finding.rule_id);
-}
-
-export function FindingTitle({ finding }: { finding: Pick<Finding, "help" | "rule_id"> }) {
-  return finding.help ? <AxeText>{finding.help}</AxeText> : <>{t.report.finding.ruleTitle(finding.rule_id)}</>;
+export function FindingTitle({ title, className }: { title: RuleTitle; className?: string }) {
+  return (
+    <span lang={title.lang} className={className}>
+      {title.text}
+    </span>
+  );
 }
