@@ -24,6 +24,7 @@ import {
   type AuditSummary,
   type AxeCatalog,
   type Finding,
+  type Severity,
   type TopIssue,
 } from "./support/api.js";
 import { openBrowserPage } from "./support/browser.js";
@@ -42,6 +43,33 @@ import { screenTexts } from "./support/messages.js";
 const FIXTURE = "relatorio-variado.html";
 const HOST = "fixtures";
 const PAGE_TITLE = "Problemas de severidades diferentes";
+const SCORE_LABEL = "Indicador de problemas encontrados automaticamente";
+const SCORE_SUPPORT = "Achados que pedem confirmação manual ficam fora do cálculo.";
+const SCORE_WEIGHTS = { critical: 10, serious: 5, moderate: 2, minor: 1 } satisfies Record<Severity, number>;
+type ExpectedRule = { id: string; impact: Severity; nodes: number };
+
+// Resultados de scanner/test/fixtures/{relatorio-variado,limpa}.expected.json. O runner
+// recebe só o contexto e2e/. Cada linha é uma regra distinta, mesmo com mais de um nó.
+const VARIED_RULES: ExpectedRule[] = [
+  { id: "aria-deprecated-role", impact: "minor", nodes: 1 },
+  { id: "button-name", impact: "critical", nodes: 1 },
+  { id: "color-contrast", impact: "serious", nodes: 1 },
+  { id: "image-alt", impact: "critical", nodes: 2 },
+  { id: "link-name", impact: "serious", nodes: 1 },
+  { id: "meta-viewport", impact: "moderate", nodes: 1 },
+];
+const CLEAN_RULES: ExpectedRule[] = [];
+const VARIED_SCORE = 100 - VARIED_RULES.reduce((cost, rule) => cost + SCORE_WEIGHTS[rule.impact], 0);
+const CLEAN_SCORE = 100 - CLEAN_RULES.reduce((cost, rule) => cost + SCORE_WEIGHTS[rule.impact], 0);
+
+const SCORE_CALCULATION =
+  "CA1.1: Dado que uma página analisada tem uma regra crítica com várias ocorrências, uma séria, uma moderada e uma menor, além de verificações aprovadas e achados pendentes de revisão, quando a auditoria termina, então o resumo mostra 82 de 100.";
+const SCORE_READABLE =
+  "CA1.2: Dado que uma auditoria concluída tem um indicador disponível, quando consulto o resumo, então encontro o número junto do rótulo “Indicador de problemas encontrados automaticamente” e o aviso sobre os limites da verificação automática. As duas informações podem ser lidas sem depender da cor ou do anel.";
+const SCORE_CLEAN =
+  "CA1.3: Dado que uma página foi analisada com sucesso e não tem problemas automáticos confirmados, quando a auditoria termina, então o resumo exibe 100 de 100.";
+const SCORE_REOPEN =
+  "CA2.2: Dado que acompanho uma auditoria em andamento, quando a varredura termina com sucesso e o resumo fica disponível, então vejo a mesma pontuação ao chegar ao relatório pelo fluxo de progresso e ao reabri-lo.";
 
 const TOTALS =
   "RF-RA005: Totais por severidade, separando \"automático\" de \"revisão necessária\". (M2: Totais numa tabela com \"Confirmados automaticamente\" × \"Pedem confirmação manual\" (`totals_by_severity` × `needs_review_by_severity`).)";
@@ -125,12 +153,179 @@ function findingLink(page: Page, findingId: string): Locator {
   return findingLinks(page).and(page.locator(`[href="/auditorias/${report.id}/problemas/${findingId}"]`));
 }
 
+function scoreFigure(page: Page): Locator {
+  return page.getByRole("figure").filter({ has: page.getByText(SCORE_LABEL, { exact: true }) });
+}
+
+function reportHeading(page: Page): Locator {
+  return page.getByRole("heading", { level: 1, name: `Relatório de ${HOST}`, exact: true });
+}
+
+function reportStats(page: Page): Locator {
+  return page.getByText("Problemas confirmados", { exact: true });
+}
+
 function reportRuleTitle(issue: Pick<TopIssue, "rule_id" | "source" | "help">, catalog: AxeCatalog): string {
   const translated = issue.source === "axe" ? catalog.messages.find((entry) => entry.rule_id === issue.rule_id) : undefined;
   return translated?.title ?? issue.help ?? `Regra ${issue.rule_id}`;
 }
 
 test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", () => {
+  test(
+    "RF-RA005 CA1.1 e CA1.2: a fixture variada vale 67, com rótulo, faixa, aviso e reabertura",
+    { annotation: [requirement(SCORE_CALCULATION), requirement(SCORE_READABLE)] },
+    async ({ browser, request }, testInfo) => {
+      const { id, pageId, audit } = report;
+      const findings = await listFindings(request, id);
+      const scannedPage = await getPage(request, id, pageId);
+      const confirmed = findings.filter((finding) => finding.source === "axe" && !finding.needs_review);
+      const expectedFindings = VARIED_RULES.flatMap(
+        ({ id, impact, nodes }) => Array.from({ length: nodes }, () => `${id}:${impact}`),
+      ).sort();
+
+      await withBrowserPage(browser, async (page) => {
+        const path = `/auditorias/${id}`;
+        await page.goto(path);
+        await expect(reportStats(page)).toBeVisible();
+        const first = {
+          text: await scoreFigure(page).allTextContents(),
+          visible: await scoreFigure(page).isVisible(),
+        };
+
+        await page.reload();
+        await expect(reportStats(page)).toBeVisible();
+        const reopened = await getAudit(request, id);
+
+        await attachObserved(testInfo, {
+          fixture: FIXTURE,
+          expected: { rules: VARIED_RULES, score: VARIED_SCORE },
+          api: { score: audit.score, revision: audit.revision, reopened: reopened.score, reopenedRevision: reopened.revision },
+          findings: findings.map(({ rule_id, severity, source, needs_review }) => ({ rule_id, severity, source, needs_review })),
+          passes: scannedPage.passed_rules?.map(({ rule_id }) => rule_id),
+          screen: { path, first, reopened: await scoreFigure(page).allTextContents() },
+        });
+
+        expect(confirmed.map(({ rule_id, severity }) => `${rule_id}:${severity}`).sort()).toEqual(expectedFindings);
+        expect(findings.filter((finding) => finding.needs_review).map(({ rule_id }) => rule_id).sort())
+          .toEqual(["color-contrast", "server-side-image-map"]);
+        expect(scannedPage.passed_rules?.map(({ rule_id }) => rule_id))
+          .toEqual(expect.arrayContaining(["document-title", "html-has-lang"]));
+        expect(audit.score).toBe(VARIED_SCORE);
+        expect(reopened.score).toBe(VARIED_SCORE);
+        expect(reopened.revision).toBe(audit.revision);
+        expect(first.visible).toBe(true);
+        expect(first.text.join(" ")).toContain(`${VARIED_SCORE} de 100`);
+        const figure = scoreFigure(page);
+        await expect(figure).toHaveAccessibleName(new RegExp(`${SCORE_LABEL} ${VARIED_SCORE} de 100 Precisa de atenção`));
+        await expect(figure.getByText(SCORE_SUPPORT, { exact: true })).toBeVisible();
+        await expect(figure.locator("svg")).toHaveAttribute("aria-hidden", "true");
+        await expect(figure.locator("svg")).toHaveAttribute("focusable", "false");
+        await expect(page.getByText(screenTexts.disclaimer, { exact: true })).toBeVisible();
+      });
+    },
+  );
+
+  test(
+    "RF-RA005 CA1.3 e CA2.2: a página limpa vale 100 no relatório da varredura e na reabertura",
+    { annotation: [requirement(SCORE_CLEAN), requirement(SCORE_REOPEN)] },
+    async ({ browser, request }, testInfo) => {
+      const { context, page } = await openBrowserPage(browser);
+      const restReads: Promise<Pick<AuditSummary, "status" | "score" | "revision">>[] = [];
+      const channelEnds: Pick<AuditSummary, "score" | "revision">[] = [];
+      const snapshots: { status: AuditSummary["status"]; revision: number }[] = [];
+      page.on("response", (response) => {
+        if (response.ok() && /\/api\/audits\/[^/?]+$/.test(response.url())) {
+          restReads.push(response.json().then(({ status, score, revision }: AuditSummary) => ({ status, score, revision })));
+        }
+      });
+      page.on("websocket", (socket) => {
+        if (new URL(socket.url()).pathname !== "/socket/websocket") return;
+        socket.on("framereceived", ({ payload }) => {
+          const [, , topic, event, body] = JSON.parse(payload.toString());
+          if (typeof topic !== "string" || !topic.startsWith("audit:")) return;
+          if (event === "audit_completed") channelEnds.push({ score: body.score, revision: body.revision });
+          if (event === "phx_reply" && body.response?.progress) {
+            snapshots.push({ status: body.response.progress.status, revision: body.response.revision });
+          }
+        });
+      });
+
+      try {
+        const fixture = "limpa.html";
+        await page.goto("/");
+        await page.getByRole("textbox", { name: "Endereço do site" }).fill(fixtureUrl(fixture));
+        const created = page.waitForResponse(
+          (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/audits",
+        );
+        await page.getByRole("button", { name: "Auditar", exact: true }).click();
+        const creation = await created;
+        expect(creation.status(), await creation.text()).toBe(202);
+        const { id } = (await creation.json()) as { id: string };
+        const path = `/auditorias/${id}`;
+        await expect(page).toHaveURL(new RegExp(`${path}$`));
+
+        const viewReport = page.getByRole("button", { name: "Ver relatório", exact: true });
+        await expect(viewReport.or(reportHeading(page)).first()).toBeVisible({ timeout: 60_000 });
+        const enteredViaProgress = await viewReport.isVisible();
+        const announcement = await page.getByRole("status").textContent();
+        if (enteredViaProgress) {
+          await viewReport.press("Enter");
+          await expect(reportHeading(page)).toBeFocused();
+        }
+        await expect(reportStats(page)).toBeVisible();
+        const first = {
+          text: await scoreFigure(page).allTextContents(),
+          visible: await scoreFigure(page).isVisible(),
+        };
+        const summary = await getAudit(request, id);
+        const restBeforeReopen = await Promise.all(restReads);
+        const eventsBeforeReopen = [...channelEnds];
+        const snapshotsBeforeReopen = [...snapshots];
+        let completion = "REST sem evento de conclusão observado";
+        if (eventsBeforeReopen.length) completion = "canal: audit_completed";
+        else if (snapshotsBeforeReopen.some(({ status }) => status === "completed")) completion = "canal: snapshot já concluído";
+        else if (restBeforeReopen[0]?.status === "completed" && !snapshotsBeforeReopen.length) {
+          completion = "REST concluído antes do canal";
+        }
+
+        await page.reload();
+        await expect(reportStats(page)).toBeVisible();
+        const reopened = await getAudit(request, id);
+        const findings = await listFindings(request, id);
+        const pages = await listPages(request, id);
+        expect(pages).toHaveLength(1);
+        const scannedPage = await getPage(request, id, pages[0]!.id);
+        const passes = scannedPage.passed_rules?.map(({ rule_id }) => rule_id);
+        await attachObserved(testInfo, {
+          fixture,
+          expected: { rules: CLEAN_RULES, score: CLEAN_SCORE },
+          api: { status: summary.status, score: summary.score, revision: summary.revision, reopened: reopened.score, reopenedRevision: reopened.revision },
+          channel: { completion, snapshots: snapshotsBeforeReopen, events: eventsBeforeReopen, restBeforeReopen },
+          page: { status: scannedPage.status, httpStatus: scannedPage.http_status, passes, findings: findings.length },
+          screen: { path, enteredViaProgress, announcement, first, reopened: await scoreFigure(page).allTextContents() },
+        });
+
+        expect(scannedPage).toMatchObject({ status: "done", http_status: 200 });
+        expect(findings).toHaveLength(CLEAN_RULES.length);
+        expect(passes).toEqual(expect.arrayContaining(["image-alt", "document-title", "html-has-lang"]));
+        expect(summary).toMatchObject({ status: "completed", score: CLEAN_SCORE, pages_scanned: 1, pages_failed: 0 });
+        expect(reopened).toMatchObject({ status: "completed", score: CLEAN_SCORE, revision: summary.revision });
+        expect(announcement).toBe(enteredViaProgress ? "Auditoria concluída: 0 problemas em 1 página." : "");
+        for (const snapshot of restBeforeReopen) {
+          if (snapshot.status === "queued" || snapshot.status === "running") expect(snapshot.score).toBeNull();
+        }
+        if (eventsBeforeReopen.length) {
+          expect(eventsBeforeReopen).toEqual([{ score: CLEAN_SCORE, revision: summary.revision }]);
+        }
+        expect(first.visible).toBe(true);
+        expect(first.text.join(" ")).toContain(`${CLEAN_SCORE} de 100`);
+        await expect(scoreFigure(page).getByText(`${CLEAN_SCORE} de 100`, { exact: true })).toBeVisible();
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
   test(
     "RF-RA005: resumo com os totais confirmados × para confirmar, o top 5 e o aviso fixo iguais aos da API",
     { annotation: [requirement(TOTALS), requirement(TOP5), requirement(DISCLAIMER)] },
@@ -375,7 +570,7 @@ const SCREENS: Screen[] = [
     name: "resumo",
     path: ({ id }) => `/auditorias/${id}`,
     h1: () => `Relatório de ${HOST}`,
-    ready: (page) => page.getByText("Problemas confirmados", { exact: true }),
+    ready: (page) => scoreFigure(page).getByText(`${VARIED_SCORE} de 100`, { exact: true }),
   },
   {
     name: "páginas",

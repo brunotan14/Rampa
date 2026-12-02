@@ -23,6 +23,8 @@ export interface PageError {
 export interface AuditSummary {
   id: string;
   status: AuditStatus;
+  revision: number;
+  score: number | null;
   start_url: string;
   page_limit: number;
   pages_found: number;

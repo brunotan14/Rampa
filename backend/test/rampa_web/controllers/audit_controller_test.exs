@@ -374,6 +374,7 @@ defmodule RampaWeb.AuditControllerTest do
 
       assert %{"status" => "completed", "pages_scanned" => 1, "pages_failed" => 0} = summary
       assert summary["totals_by_severity"]["critical"] >= 1
+      assert summary["score"] == 90
 
       # RF-RA004: a mesma revision do canal, que subiu na criação, no início e no fim do scan.
       assert {:ok, %{revision: revision}} = Rampa.Audits.get_progress(id)
@@ -407,9 +408,64 @@ defmodule RampaWeb.AuditControllerTest do
 
       body = build_conn() |> get(~p"/api/audits/#{id}") |> json_response(200)
 
-      assert %{"status" => "failed", "pages_failed" => 1} = body
+      assert %{"status" => "failed", "pages_failed" => 1, "score" => nil} = body
       assert %{"code" => "blocked_address", "message" => message} = body["error"]
       assert message =~ "Este endereço não pode ser auditado"
+    end
+
+    test "RF-RA005 CA2.1: a última página falha depois de outra varrida; o score é o da " <>
+           "varrida e a falha aparece nos contadores",
+         %{conn: conn} do
+      stub_public_dns()
+      audit = audit_fixture(%{page_limit: 2})
+      ok = page_fixture(%{audit: audit, url: "https://exemplo.com/img-sem-alt.html"})
+      broken = page_fixture(%{audit: audit, url: "https://exemplo.com/quebrada"})
+
+      expect(ClientMock, :scan, fn _url -> {:ok, scanner_response("img-sem-alt")} end)
+      assert :ok = perform_job(ScanPageJob, %{"page_id" => ok.id})
+
+      expect(ClientMock, :scan, fn _url ->
+        {:error, %{code: :http_error, detail: "HTTP 404", http_status: 404}}
+      end)
+
+      assert {:cancel, :http_error} = perform_job(ScanPageJob, %{"page_id" => broken.id})
+
+      body = conn |> get(~p"/api/audits/#{audit.id}") |> json_response(200)
+
+      assert %{
+               "status" => "completed",
+               "score" => 90,
+               "pages_found" => 2,
+               "pages_scanned" => 1,
+               "pages_failed" => 1,
+               "error" => nil
+             } = body
+
+      assert body["revision"] == Repo.get!(Audit, audit.id).revision
+    end
+
+    test "RF-RA005 CA2.3: relatório legado concluído sem score continua legível e sem " <>
+           "recálculo",
+         %{conn: conn} do
+      audit =
+        audit_fixture(%{status: :completed, score: nil, pages_found: 1, pages_scanned: 1})
+
+      page = page_fixture(%{audit: audit, status: :done})
+      finding_fixture(page, %{severity: :critical})
+
+      body = conn |> get(~p"/api/audits/#{audit.id}") |> json_response(200)
+
+      assert %{"status" => "completed", "score" => nil, "pages_scanned" => 1} = body
+      assert body["totals_by_severity"]["critical"] == 1
+      assert [%{"rule_id" => "image-alt"}] = body["top_issues"]
+      assert %Audit{score: nil} = Repo.get!(Audit, audit.id)
+    end
+
+    test "RF-RA005: score 0 sai como 0, não como nulo", %{conn: conn} do
+      audit = audit_fixture(%{status: :completed, score: 0})
+      page_fixture(%{audit: audit, status: :done})
+
+      assert %{"score" => 0} = conn |> get(~p"/api/audits/#{audit.id}") |> json_response(200)
     end
 
     test "id inválido ou inexistente: 404 com a mesma resposta", %{conn: conn} do

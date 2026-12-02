@@ -2,7 +2,9 @@
 // em `/auditorias/:id`. Mostra: o aviso fixo de que a verificação automática não garante
 // conformidade, a barreira de login (RF-RA028), os totais por severidade separando os confirmados
 // dos que pedem confirmação, os 5 problemas mais frequentes e "Auditar de novo" (RF-RA029).
-// A pontuação (§10.6) é do M3: enquanto a API manda `score: null`, nada de número.
+// A pontuação (§10.6, feature 004) é calculada e gravada pelo backend na conclusão da auditoria;
+// o indicador aparece com qualquer valor de 0 a 100 (zero é válido). `score: null` quer dizer
+// pontuação indisponível (relatório anterior à feature): nada de número nem anel.
 // Fora no M2: Exportar PDF, Compartilhar, variação desde a última auditoria, "Quem é impactado" e
 // "Conformidade" (dependem do M3 e de contas).
 import { useEffect, useId, useRef, useState, type Ref } from "react";

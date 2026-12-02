@@ -127,7 +127,7 @@ export const ptBR = {
       title: "Um relatório que todo mundo entende",
       note: "Exemplo com dados fictícios.",
       score: 72,
-      scoreText: "Para quem decide: uma nota, o que ela significa e o que fazer primeiro.",
+      scoreText: "Para quem decide: um indicador, o que ele significa e o que fazer primeiro.",
       summaryTitle: "47 problemas em 56 páginas",
       barLabel: "Problemas por severidade no exemplo",
       counts: { critico: 5, serio: 8, moderado: 11, menor: 12, revisao: 11 },
@@ -358,8 +358,8 @@ export const ptBR = {
         pages: "Páginas analisadas",
         failed: "Páginas com falha",
       },
-      scoreText:
-        "Conta só os problemas que a verificação automática confirmou; os que pedem confirmação manual ficam de fora.",
+      // Frase de apoio do ScoreIndicator (PRD §10.6 e §15): o cálculo exclui o que pede confirmação.
+      scoreText: "Achados que pedem confirmação manual ficam fora do cálculo.",
       severity: {
         title: "Problemas por severidade",
         barLabel: "Problemas por severidade, com os que pedem confirmação",

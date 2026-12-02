@@ -112,7 +112,7 @@ defmodule Rampa.Audits.ScanPageJobTest do
                pages_scanned: 1,
                pages_failed: 0,
                error: nil,
-               score: nil
+               score: 90
              } = audit
 
       assert %DateTime{} = audit.started_at

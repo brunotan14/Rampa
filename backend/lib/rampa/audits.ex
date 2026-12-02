@@ -17,7 +17,9 @@ defmodule Rampa.Audits do
   termina quando nenhuma tarefa de nenhuma página está `pending` ou `running`
   (`Rampa.Audits.Rules.audit_outcome/1`). A decisão é tomada na mesma transação que fecha a
   tarefa, nunca consulta a fila do Oban, e os contadores da auditoria são recalculados a partir
-  das páginas: repetir não conta duas vezes.
+  das páginas: repetir não conta duas vezes. Na passagem a `completed`, a mesma escrita grava a
+  pontuação (`score`, RF-RA005, PRD §10.6; cálculo em `Rampa.Audits.Score`), que o
+  `audit_completed` e o resumo leem da linha gravada.
 
   ## Travas
 
@@ -67,7 +69,8 @@ defmodule Rampa.Audits do
     PageTask,
     Report,
     Rules,
-    ScanPageJob
+    ScanPageJob,
+    Score
   }
 
   alias Rampa.{CanonicalUUID, Repo}
@@ -1311,10 +1314,11 @@ defmodule Rampa.Audits do
 
   # Regra de conclusão. Recebe a auditoria travada e fora de estado final; recalcula os
   # contadores a partir das páginas (repetir não conta duas vezes) e encerra a auditoria quando
-  # não há tarefa aberta: `completed` se ao menos uma página terminou `done`, `failed` se
-  # nenhuma. O erro da auditoria `failed` (com o status HTTP) é o da página que acabou de
-  # falhar (`closing`, a página depois da transição), a última; sem ela, o da página falha
-  # mais recente. Na passagem a estado final, conta a auditoria na medição do RF-RA028
+  # não há tarefa aberta: `completed` se ao menos uma página terminou `done`, com a pontuação
+  # (`Rampa.Audits.Score`), gravada no mesmo `UPDATE`; `failed` se nenhuma, sem pontuação. O
+  # erro da auditoria `failed` (com o status HTTP) é o da página que acabou de falhar
+  # (`closing`, a página depois da transição), a última; sem ela, o da página falha mais
+  # recente. Na passagem a estado final, conta a auditoria na medição do RF-RA028
   # (`Rampa.Audits.LoginWallDaily`), na mesma transação e por último. Não consulta o Oban.
   # `pages` é a página de antes e de depois da transição (ou `{nil, nil}`), para os eventos.
   # Devolve a auditoria gravada e os eventos.
@@ -1349,8 +1353,16 @@ defmodule Rampa.Audits do
         :open ->
           %{}
 
+        # A pontuação (RF-RA005) lê, na mesma transação, as páginas e os achados já gravados
+        # por esta transição. Erro na consulta levanta e desfaz tudo: nenhum valor substituto.
         :completed ->
-          %{status: :completed, error: nil, error_http_status: nil, finished_at: now}
+          %{
+            status: :completed,
+            error: nil,
+            error_http_status: nil,
+            finished_at: now,
+            score: Score.compute(audit.id)
+          }
 
         :failed ->
           {error, http_status} = failed_error(audit, closing)

@@ -242,7 +242,7 @@ export interface components {
             pages_scanned: number;
             /** @description Versão do andamento (RF-RA004). Sobe a cada mudança gravada; é a mesma dos eventos do canal `audit:<id>`. O cliente fica com o estado de maior `revision`. */
             revision: number;
-            /** @description Indicador de problemas encontrados automaticamente (PRD §10.6). `null` até o M3. */
+            /** @description Indicador de problemas encontrados automaticamente (PRD §10.6): inteiro de 0 a 100, gravado na conclusão da auditoria, com a média das páginas analisadas com sucesso. `null` quando indisponível: auditoria não concluída, sem página analisada com sucesso ou relatório concluído antes da entrega da pontuação (legado). */
             score: number | null;
             /** @description URL inicial, já normalizada. */
             start_url: string;

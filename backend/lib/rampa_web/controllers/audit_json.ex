@@ -5,7 +5,10 @@ defmodule RampaWeb.AuditJSON do
   (`RampaWeb.ErrorMessages`), com o `http_status` da página que falhou quando houver
   (RF-RA029). `login_wall_pages` conta as páginas que pedem login (RF-RA028). `revision` é a
   mesma do canal `audit:<id>` (RF-RA004): o cliente fica com o estado de maior `revision`,
-  venha daqui ou do canal. `score` é `null` até o M3.
+  venha daqui ou do canal. `score` (PRD §10.6) é o inteiro de 0 a 100 gravado na conclusão da
+  auditoria, a média das páginas analisadas com sucesso; é `null` quando indisponível
+  (auditoria não concluída, sem página analisada com sucesso ou relatório concluído antes da
+  entrega da pontuação, o legado).
   """
 
   alias Rampa.Audits.Audit
