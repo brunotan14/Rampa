@@ -141,7 +141,7 @@
             "type": "integer"
           },
           "score": {
-            "description": "Indicador de problemas encontrados automaticamente (PRD §10.6). `null` até o M3.",
+            "description": "Indicador de problemas encontrados automaticamente (PRD §10.6): inteiro de 0 a 100, gravado na conclusão da auditoria, com a média das páginas analisadas com sucesso. `null` quando indisponível: auditoria não concluída, sem página analisada com sucesso ou relatório concluído antes da entrega da pontuação (legado).",
             "maximum": 100,
             "minimum": 0,
             "nullable": true,

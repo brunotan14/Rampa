@@ -182,7 +182,11 @@ defmodule RampaWeb.Schemas.AuditSummary do
           maximum: 100,
           nullable: true,
           description:
-            "Indicador de problemas encontrados automaticamente (PRD §10.6). `null` até o M3."
+            "Indicador de problemas encontrados automaticamente (PRD §10.6): inteiro de 0 a " <>
+              "100, gravado na conclusão da auditoria, com a média das páginas analisadas com " <>
+              "sucesso. `null` quando indisponível: auditoria não concluída, sem página " <>
+              "analisada com sucesso ou relatório concluído antes da entrega da pontuação " <>
+              "(legado)."
         },
         totals_by_severity: RampaWeb.Schemas.SeverityTotals,
         needs_review_by_severity: %Schema{

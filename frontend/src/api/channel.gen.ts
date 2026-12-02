@@ -92,7 +92,7 @@ export interface JoinError {
   };
 }
 /**
- * A auditoria entrou em `completed`. Os totais estão em `progress`. `score` é `null` até o M3.
+ * A auditoria entrou em `completed`. Os totais estão em `progress`. `score` é o indicador de problemas encontrados automaticamente (PRD §10.6): inteiro de 0 a 100 gravado na conclusão da auditoria, com a média das páginas analisadas com sucesso, o mesmo do `GET /api/audits/:id` nesta `revision`. O evento só sai na entrada em `completed`, que sempre traz o score gravado; `null` continua aceito apenas por compatibilidade com um emissor anterior à pontuação ou com a reversão para uma versão anterior.
  */
 export interface AuditCompleted {
   revision: Revision;

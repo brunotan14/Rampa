@@ -179,11 +179,17 @@ export async function mockReportCatalogs(page: Page) {
   await page.route(`**${AXE_MESSAGES_PATH}`, fulfillAxeMessages);
 }
 
+interface AuditMockState {
+  revision: number;
+  progress: Progress;
+  score?: number | null;
+}
+
 /** Responde `GET /api/audits/:id` e `/pages` com o estado atual (mutável pelo teste). */
-export async function mockAuditApi(page: Page, state: { revision: number; progress: Progress }) {
+export async function mockAuditApi(page: Page, state: AuditMockState) {
   await mockReportCatalogs(page);
   await page.route(`**/api/audits/${AUDIT_ID}`, (route) =>
-    route.fulfill({ json: summary(state.revision, state.progress) }),
+    route.fulfill({ json: { ...summary(state.revision, state.progress), score: state.score ?? null } }),
   );
   await page.route(`**/api/audits/${AUDIT_ID}/pages`, (route) => route.fulfill({ json: { data: [] } }));
 }
@@ -199,7 +205,7 @@ export class PhoenixMock {
   /** Enquanto `false`, o join fica sem resposta (canal "conectando"). */
   answerJoins = true;
 
-  constructor(readonly state: { revision: number; progress: Progress }) {}
+  constructor(readonly state: AuditMockState) {}
 
   async install(page: Page) {
     await page.routeWebSocket(/\/socket\/websocket/, (ws) => {

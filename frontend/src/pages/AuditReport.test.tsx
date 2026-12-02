@@ -143,7 +143,7 @@ describe("Relatório resumido (RF-RA005)", () => {
       `/auditorias/${AUDIT_ID}/paginas?revisao=sim`,
     );
 
-    // §10.6 é do M3: com `score: null` não há número nem anel.
+    // Sem pontuação gravada (`score: null`, relatório anterior à feature 004): sem número nem anel.
     expect(screen.queryByText("Indicador de problemas encontrados automaticamente")).not.toBeInTheDocument();
     expect(screen.queryByText("de 100")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Auditar de novo" })).toBeInTheDocument();
@@ -187,11 +187,6 @@ describe("Relatório resumido (RF-RA005)", () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 
-  it("com pontuação (M3), mostra o indicador com o rótulo do §10.6", async () => {
-    await open(completed({ score: 72 }));
-    expect(screen.getByText("Indicador de problemas encontrados automaticamente")).toBeInTheDocument();
-    expect(screen.getByText("72")).toBeInTheDocument();
-  });
 
   it("páginas com falha numa auditoria concluída aparecem num card próprio", async () => {
     await open(completed({ pages_found: 3, pages_scanned: 2, pages_failed: 1 }));
@@ -248,6 +243,78 @@ describe("Relatório resumido (RF-RA005)", () => {
     done = true;
     await userEvent.click(within(error).getByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText("Problemas confirmados", { selector: "dt" })).toBeInTheDocument();
+  });
+});
+
+// --- Pontuação no resumo (RF-RA005, PRD §10.6, feature 004) --------------------------------
+
+const SCORE_LABEL = "Indicador de problemas encontrados automaticamente";
+const SCORE_TEXT = "Achados que pedem confirmação manual ficam fora do cálculo.";
+const DISCLAIMER =
+  "A verificação automática não garante conformidade e não substitui a avaliação com pessoas e tecnologias assistivas.";
+
+/** Texto do indicador sem o SVG: o que sobra quando o anel não é visto nem lido. */
+function scoreTextWithoutRing(figure: HTMLElement) {
+  const copy = figure.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("svg").forEach((svg) => svg.remove());
+  return copy.textContent;
+}
+
+describe("Pontuação no resumo (RF-RA005, §10.6, feature 004)", () => {
+  it("CA1.2: com pontuação, número, rótulo, faixa, texto de apoio e o aviso de limites estão em texto; o anel é decorativo", async () => {
+    const { container } = await open(completed({ score: 72 }));
+    const figure = screen.getByRole("figure");
+    // Toda a informação está no texto, na ordem de leitura, sem depender do anel nem da cor.
+    expect(scoreTextWithoutRing(figure)).toBe(`${SCORE_LABEL}72 de 100Precisa de atenção${SCORE_TEXT}`);
+    expect(within(figure).getByText(SCORE_LABEL)).toBeInTheDocument();
+    expect(within(figure).getByText("de 100")).toBeInTheDocument();
+    expect(within(figure).getByText("Precisa de atenção")).toBeInTheDocument();
+    expect(within(figure).getByText(SCORE_TEXT)).toBeInTheDocument();
+    // O anel: escondido do leitor de tela, sem foco e sem texto próprio.
+    const ring = figure.querySelector("svg")!;
+    expect(ring).toHaveAttribute("aria-hidden", "true");
+    expect(ring).toHaveAttribute("focusable", "false");
+    expect(ring.textContent).toBe("");
+    expect(figure.querySelectorAll("a, button, input, select, textarea, [tabindex]")).toHaveLength(0);
+    expect(within(figure).queryByRole("meter")).not.toBeInTheDocument();
+    expect(within(figure).queryByRole("img")).not.toBeInTheDocument();
+    // Aviso de limites do RF-RA005 junto com o indicador.
+    expect(screen.getByText(DISCLAIMER)).toBeInTheDocument();
+    // §10.6: nunca "nota" nem promessa de conformidade.
+    expect(document.body).not.toHaveTextContent(/\bnota\b/i);
+    expect(document.body).not.toHaveTextContent(/(é|está) (acessível|conforme)/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each([
+    [0, "Barreiras graves"],
+    [100, "Excelente"],
+  ])("CA1.3: pontuação %i é um valor válido: aparece 'N de 100' com a faixa '%s' em texto", async (score, band) => {
+    const { container } = await open(completed({ score }));
+    const figure = screen.getByRole("figure");
+    expect(scoreTextWithoutRing(figure)).toBe(`${SCORE_LABEL}${score} de 100${band}${SCORE_TEXT}`);
+    expect(screen.getByText(DISCLAIMER)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/(é|está) (acessível|conforme)/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA2.3: sem pontuação (null), nada de número, rótulo ou anel; contadores, falhas e o resto do relatório continuam", async () => {
+    const { container } = await open(completed({ score: null, pages_found: 3, pages_scanned: 2, pages_failed: 1 }));
+    expect(screen.queryByRole("figure")).not.toBeInTheDocument();
+    // Nem o anel (os ícones dos cards continuam, por isso a busca é pela classe do indicador).
+    expect(container.querySelector(".rp-score, .rp-score__ring")).toBeNull();
+    expect(screen.queryByText(SCORE_LABEL)).not.toBeInTheDocument();
+    expect(screen.queryByText(SCORE_TEXT)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/de 100/);
+
+    const stat = (term: string) => screen.getByText(term, { selector: "dt" }).nextElementSibling;
+    expect(stat("Problemas confirmados")).toHaveTextContent("6");
+    expect(stat("Páginas analisadas")).toHaveTextContent("2");
+    expect(stat("Páginas com falha")).toHaveTextContent("1");
+    expect(screen.getByText(DISCLAIMER)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Problemas confirmados e para confirmar, por severidade" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Os problemas mais frequentes" })).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
   });
 });
 

@@ -17,6 +17,7 @@ import {
 // uma queda, a tela mostra o estado real. Mais axe nos três temas, reflow e espaçamento.
 
 const PATH = `/auditorias/${AUDIT_ID}`;
+const SCORE_LABEL = "Indicador de problemas encontrados automaticamente";
 
 async function openRunning(page: Page, found = 5) {
   const state = { revision: 1, progress: progress({ pages_found: found }) };
@@ -56,28 +57,64 @@ test.describe("Tela de progresso (RF-RA004)", () => {
     expect((await liveRegionTexts(page)).length).toBeLessThanOrEqual(1);
   });
 
-  test("RF-RA004 CA2: ao terminar, 'Auditoria concluída: N problemas em M páginas' é anunciado uma única vez", async ({ page }) => {
+  test("RF-RA004 CA2 / Pontuação CA2.2: conclusão é anunciada uma vez e o indicador permanece ao reabrir", async ({ page }, testInfo) => {
     const phoenix = await openRunning(page, 1);
     await recordLiveRegion(page);
+    await expect(page.getByRole("figure", { includeHidden: true })).toHaveCount(0);
+    await expect(page.getByText(SCORE_LABEL, { exact: true })).toHaveCount(0);
     const done = progress({ status: "completed", pages_found: 1, pages_scanned: 1, totals_by_severity: { ...ZERO, critical: 1, serious: 2 } });
+    const completion = { revision: 2, score: 80 };
+    const waitForFinalSummary = () =>
+      page.waitForResponse(async (response) => {
+        if (!response.ok() || new URL(response.url()).pathname !== `/api/audits/${AUDIT_ID}`) return false;
+        return (await response.json()).status === "completed";
+      });
 
-    phoenix.push("audit_completed", 2, done, { score: null });
+    const finalSummary = waitForFinalSummary();
+    phoenix.state.score = completion.score;
+    phoenix.push("audit_completed", completion.revision, done, { score: completion.score });
     await expect(page.getByRole("status")).toHaveText("Auditoria concluída: 3 problemas em 1 página.");
     // O fim chega de novo (evento repetido e o snapshot de uma reconexão): nada é repetido.
-    phoenix.push("audit_completed", 2, done, { score: null });
+    phoenix.push("audit_completed", completion.revision, done, { score: completion.score });
     await phoenix.drop();
     await expect.poll(() => phoenix.joins).toBeGreaterThanOrEqual(2);
     await page.waitForTimeout(1200);
 
-    expect(await liveRegionTexts(page)).toEqual(["Auditoria concluída: 3 problemas em 1 página."]);
+    const announcements = await liveRegionTexts(page);
+    expect(announcements).toEqual(["Auditoria concluída: 3 problemas em 1 página."]);
     await expect(page.getByRole("heading", { level: 1, name: "Auditoria de exemplo.com.br concluída" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Ver relatório" })).toBeVisible();
     expect(await axeViolations(page)).toEqual([]);
 
     // "Ver relatório": o relatório resumido com o foco no h1.
     await page.getByRole("button", { name: "Ver relatório" }).press("Enter");
-    await expect(page.getByRole("heading", { level: 1, name: "Relatório de exemplo.com.br" })).toBeFocused();
+    const heading = page.getByRole("heading", { level: 1, name: "Relatório de exemplo.com.br" });
+    await expect(heading).toBeFocused();
+    const indicator = page.getByRole("figure").filter({ hasText: SCORE_LABEL });
+    await expect(indicator.getByText("80 de 100", { exact: true })).toBeVisible();
+    const firstView = await indicator.ariaSnapshot();
+    const { revision, score } = await (await finalSummary).json();
+    expect({ revision, score }).toEqual(completion);
     expect(await axeViolations(page)).toEqual([]);
+
+    const reopenedSummary = waitForFinalSummary();
+    await page.reload();
+    await expect(heading).toBeVisible();
+    await expect(indicator.getByText("80 de 100", { exact: true })).toBeVisible();
+    await expect(page.getByRole("status")).toBeEmpty();
+    const { revision: reopenedRevision, score: reopenedScore } = await (await reopenedSummary).json();
+    expect({ revision: reopenedRevision, score: reopenedScore }).toEqual(completion);
+    await testInfo.attach("indicador-na-conclusao-e-na-reabertura", {
+      body: JSON.stringify({
+        event: completion,
+        rest: { revision, score },
+        restAfterReload: { revision: reopenedRevision, score: reopenedScore },
+        announcements,
+        firstView,
+        reopened: await indicator.ariaSnapshot(),
+      }),
+      contentType: "application/json",
+    });
   });
 
   test("RF-RA004 CA3: depois de perder a conexão, os contadores mostram o estado real quando ela volta", async ({ page }) => {
@@ -99,15 +136,22 @@ test.describe("Tela de progresso (RF-RA004)", () => {
     await expect(stat(page, "Moderados")).toHaveText("6");
   });
 
-  test("falha: o motivo aparece na tela e é anunciado uma vez", async ({ page }) => {
+  test("Pontuação CA2.3a: falha total mantém motivo, anúncio e ação de repetir sem indicador", async ({ page }, testInfo) => {
     const phoenix = await openRunning(page, 1);
     await recordLiveRegion(page);
     const reason = "A página demorou demais para carregar ou para ser analisada.";
     phoenix.push("audit_failed", 2, progress({ status: "failed", pages_found: 1, pages_failed: 1, error: { code: "timeout", message: reason } }));
     await expect(page.getByRole("heading", { level: 1, name: "A auditoria de exemplo.com.br parou" })).toBeVisible();
     await expect(page.getByText(reason, { exact: false }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Auditar de novo" })).toBeVisible();
+    await expect(stat(page, "Analisadas")).toHaveText("0");
+    await expect(stat(page, "Com falha")).toHaveText("1");
+    await expect(page.getByRole("figure", { includeHidden: true })).toHaveCount(0);
+    await expect(page.getByText(SCORE_LABEL, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/^\d{1,3} de 100$/)).toHaveCount(0);
     expect(await liveRegionTexts(page)).toEqual([`A auditoria parou. ${reason}`]);
     expect(await axeViolations(page)).toEqual([]);
+    await testInfo.attach("falha-total", { body: await page.getByRole("main").ariaSnapshot(), contentType: "text/plain" });
   });
 
   for (const media of A11Y_MEDIA) {

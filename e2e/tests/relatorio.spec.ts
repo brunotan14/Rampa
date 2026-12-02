@@ -28,6 +28,8 @@ const FINDING = `/auditorias/${AUDIT_ID}/problemas/${FINDING_ID}`;
 const LOGIN_WALL = "Esta página pede login. O Rampa auditou a tela de entrada; áreas logadas ainda não são cobertas.";
 const DISCLAIMER =
   "A verificação automática não garante conformidade e não substitui a avaliação com pessoas e tecnologias assistivas.";
+const SCORE_LABEL = "Indicador de problemas encontrados automaticamente";
+const SCORE_DESCRIPTION = "Achados que pedem confirmação manual ficam fora do cálculo.";
 
 const done = progress({
   status: "completed",
@@ -42,6 +44,7 @@ interface Options {
   create?: { status: number; json: unknown };
   /** Estado da auditoria (canal e resumo); padrão: concluída. */
   state?: ReturnType<typeof progress>;
+  score?: number | null;
 }
 
 function pageSummary(loginWall: boolean) {
@@ -112,6 +115,8 @@ async function mockReport(page: Page, options: Options = {}) {
   await new PhoenixMock({ revision: 4, progress: current }).install(page);
   const audit = {
     ...summary(4, current),
+    page_limit: current.pages_found,
+    score: options.score ?? null,
     login_wall_pages: loginWall ? 1 : 0,
     needs_review_by_severity: { ...ZERO, serious: 1 },
     top_issues: [
@@ -186,15 +191,21 @@ const SCREENS = [
   { name: "problema", path: FINDING, h1: "Images must have alternative text", ready: "Código encontrado" },
 ] as const;
 
+function scoreFigure(page: Page) {
+  return page.getByRole("figure").filter({ hasText: SCORE_LABEL });
+}
+
 for (const screen of SCREENS) {
   test.describe(`Relatório: ${screen.name}`, () => {
+    const score = screen.path === REPORT ? 85 : null;
     for (const media of A11Y_MEDIA) {
       test(`sem violações do axe (${JSON.stringify(media)})`, async ({ page }) => {
         await emulateOnly(page, media);
-        await mockReport(page, { loginWall: true });
+        await mockReport(page, { loginWall: true, score });
         await page.goto(screen.path);
         await expect(page.getByRole("heading", { level: 1, name: screen.h1 })).toBeVisible();
         await expect(page.getByText(screen.ready, { exact: true }).first()).toBeVisible();
+        if (score !== null) await expect(scoreFigure(page).getByText(`${score} de 100`, { exact: true })).toBeVisible();
         await revealAll(page);
         expect(await axeViolations(page)).toEqual([]);
       });
@@ -212,10 +223,11 @@ for (const screen of SCREENS) {
     });
 
     test("320px, zoom de 200% e espaçamento de texto não criam rolagem horizontal", async ({ page }) => {
-      await mockReport(page, { loginWall: true });
+      await mockReport(page, { loginWall: true, score });
       const reflow = await reflowOverflow(page, async () => {
         await page.goto(screen.path);
         await expect(page.getByText(screen.ready, { exact: true }).first()).toBeVisible();
+        if (score !== null) await expect(scoreFigure(page).getByText(`${score} de 100`, { exact: true })).toBeVisible();
       });
       expectNoHorizontalScroll(reflow);
       await expect(page.getByRole("heading", { level: 1, name: screen.h1 })).toBeVisible();
@@ -224,6 +236,78 @@ for (const screen of SCREENS) {
 }
 
 test.describe("Relatório: comportamento", () => {
+  test("Pontuação CA1.2: resumo mostra número, rótulo, faixa, texto de apoio e aviso", async ({ page }, testInfo) => {
+    await mockReport(page, { score: 85 });
+    await page.goto(REPORT);
+    const indicator = scoreFigure(page);
+    await expect(indicator.getByText("85 de 100", { exact: true })).toBeVisible();
+    await expect(indicator.getByText(SCORE_LABEL, { exact: true })).toBeVisible();
+    await expect(indicator.getByText("Bom", { exact: true })).toBeVisible();
+    await expect(indicator.getByText(SCORE_DESCRIPTION, { exact: true })).toBeVisible();
+    const disclaimer = page.getByText(DISCLAIMER, { exact: true });
+    await expect(disclaimer).toBeVisible();
+    const ring = indicator.locator("svg");
+    await expect(ring).toHaveAttribute("aria-hidden", "true");
+    await expect(ring).toHaveAttribute("focusable", "false");
+    await testInfo.attach("resumo-com-pontuacao", {
+      body: [await indicator.ariaSnapshot(), await disclaimer.innerText()].join("\n"),
+      contentType: "text/plain",
+    });
+  });
+
+  test("Pontuação CA1.3a: zero é um valor visível no resumo", async ({ page }, testInfo) => {
+    await mockReport(page, { score: 0 });
+    await page.goto(REPORT);
+    const indicator = scoreFigure(page);
+    await expect(indicator.getByText("0 de 100", { exact: true })).toBeVisible();
+    await expect(indicator.getByText(SCORE_LABEL, { exact: true })).toBeVisible();
+    await expect(indicator.getByText("Barreiras graves", { exact: true })).toBeVisible();
+    await testInfo.attach("pontuacao-zero", { body: await indicator.ariaSnapshot(), contentType: "text/plain" });
+  });
+
+  test("Pontuação CA2.1: resumo de 98 mantém duas páginas analisadas e uma com falha", async ({ page }, testInfo) => {
+    const state = progress({
+      status: "completed",
+      pages_found: 3,
+      pages_scanned: 2,
+      pages_failed: 1,
+      totals_by_severity: { ...ZERO, serious: 1 },
+    });
+    await mockReport(page, { score: 98, state });
+    await page.goto(REPORT);
+    const indicator = scoreFigure(page);
+    const analyzed = page.getByRole("term").filter({ hasText: /^Páginas analisadas$/ });
+    const failed = page.getByRole("term").filter({ hasText: /^Páginas com falha$/ });
+    const analyzedCount = analyzed.locator("xpath=following-sibling::dd[1]");
+    const failedCount = failed.locator("xpath=following-sibling::dd[1]");
+    await expect(indicator.getByText("98 de 100", { exact: true })).toBeVisible();
+    await expect(analyzedCount).toHaveText("2");
+    await expect(failedCount).toHaveText("1");
+    await testInfo.attach("resumo-com-falha-parcial", {
+      body: [await indicator.ariaSnapshot(), await analyzed.ariaSnapshot(), await analyzedCount.ariaSnapshot(), await failed.ariaSnapshot(), await failedCount.ariaSnapshot()].join("\n"),
+      contentType: "text/plain",
+    });
+  });
+
+  test("Pontuação CA2.3b: relatório legado nulo continua consultável sem indicador ao reabrir", async ({ page }, testInfo) => {
+    await mockReport(page, { score: null });
+    await page.goto(REPORT);
+    await expect(page.getByRole("heading", { level: 1, name: "Relatório de exemplo.com.br" })).toBeVisible();
+    await expect(page.getByText(DISCLAIMER, { exact: true })).toBeVisible();
+    await expect(page.getByRole("figure", { includeHidden: true })).toHaveCount(0);
+    await expect(page.getByText(SCORE_LABEL, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/^\d{1,3} de 100$/)).toHaveCount(0);
+
+    await page.reload();
+    const table = page.getByRole("table", { name: "Problemas confirmados e para confirmar, por severidade" });
+    await expect(table.getByRole("row", { name: "Total 3 1", exact: true })).toBeVisible();
+    await expect(page.getByText(DISCLAIMER, { exact: true })).toBeVisible();
+    await expect(page.getByRole("figure", { includeHidden: true })).toHaveCount(0);
+    await expect(page.getByText(SCORE_LABEL, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/^\d{1,3} de 100$/)).toHaveCount(0);
+    await testInfo.attach("relatorio-legado-reaberto", { body: await table.ariaSnapshot(), contentType: "text/plain" });
+  });
+
   test("RF-RA005 e RF-RA028: resumo com o aviso fixo, a barreira de login (ícone e texto) e os totais separados", async ({ page }) => {
     await mockReport(page, { loginWall: true });
     await page.goto(REPORT);
@@ -246,16 +330,19 @@ test.describe("Relatório: comportamento", () => {
     await expect(page.getByText(LOGIN_WALL)).toHaveCount(0);
   });
 
-  test("teclado: ordem do Tab no resumo, com anel de foco visível", async ({ page }) => {
-    await mockReport(page);
+  test("teclado: ordem do Tab no resumo com indicador, com anel de foco visível", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockReport(page, { score: 85 });
     await page.goto(REPORT);
-    await expect(page.getByText("Problemas confirmados", { exact: true })).toBeVisible();
+    await expect(scoreFigure(page).getByText("85 de 100", { exact: true })).toBeVisible();
     const order = [
       ["link", "Pular para o conteúdo"],
       ["link", "Rampa, página inicial"],
       ["link", "Nova auditoria"],
       ["button", "Auditar de novo"],
       ["link", "Ver páginas e problemas"],
+      ["region", "Problemas confirmados e para confirmar, por severidade"],
+      ["link", "Ver detalhes do problema Images must have alternative text"],
     ] as const;
     for (const [role, name] of order) {
       await page.keyboard.press("Tab");
