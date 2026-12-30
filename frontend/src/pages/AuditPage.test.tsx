@@ -8,6 +8,7 @@ import { queryKeys } from "../api/queryKeys";
 import { PAGES_MAX_TRIES, PAGES_REFRESH_MS } from "./AuditPage";
 import type { AuditSummary, ChannelProgress, PageSummary } from "../api/types";
 import { readRecent } from "../recentAudits";
+import { blockLocalStorage } from "../../test/storage";
 
 const fetchMock = vi.fn<typeof fetch>();
 const PATH = `/auditorias/${AUDIT_ID}`;
@@ -536,9 +537,7 @@ describe("AuditPage: auditorias recentes deste navegador (RF-RA018)", () => {
   });
 
   it("CA4.2: sem armazenamento local, a tela da auditoria funciona normalmente", async () => {
-    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
-      throw new DOMException("bloqueado", "SecurityError");
-    });
+    blockLocalStorage();
     await open();
     expect(screen.getByRole("heading", { level: 1, name: "Auditando exemplo.com.br" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

@@ -109,7 +109,10 @@ defmodule Rampa.Audits.Export do
   def run(audit_id, projector, deliver) when is_function(deliver, 1) do
     with {:ok, uuid} <- cast(audit_id),
          :ok <- precheck(uuid) do
-      owned(fn -> reserve_and_run(uuid, projector, deliver) end)
+      # O probe é lido uma vez, aqui, no processo dono, e viaja com o gerador: o gerador não
+      # consulta mais a config global (que outro teste pode restaurar a qualquer momento).
+      probe = config(:probe)
+      owned(fn -> reserve_and_run(uuid, projector, deliver, probe) end)
     end
   end
 
@@ -141,13 +144,13 @@ defmodule Rampa.Audits.Export do
     end
   end
 
-  defp reserve_and_run(uuid, projector, deliver) do
+  defp reserve_and_run(uuid, projector, deliver, probe) do
     path = Spool.new_path(config(:dir))
 
     case Coordinator.acquire(path) do
       {:ok, lease} ->
         try do
-          prepare_and_send(lease, uuid, path, projector, deliver)
+          prepare_and_send(lease, uuid, path, projector, deliver, probe)
         after
           Coordinator.release(lease)
         end
@@ -157,11 +160,11 @@ defmodule Rampa.Audits.Export do
     end
   end
 
-  defp prepare_and_send(lease, uuid, path, projector, deliver) do
+  defp prepare_and_send(lease, uuid, path, projector, deliver, probe) do
     owner = self()
 
     generator = fn ->
-      send(owner, {:export_generated, lease, generate(uuid, path, projector)})
+      send(owner, {:export_generated, lease, generate(uuid, path, projector, probe)})
     end
 
     with {:ok, pid} <- start_generator(lease, generator),
@@ -215,13 +218,15 @@ defmodule Rampa.Audits.Export do
   tamanho do arquivo completo, fechado e sincronizado, ou o erro do contrato. Roda no processo
   gerador; os testes de domínio também chamam direto.
   """
-  @spec generate(Ecto.UUID.t(), Path.t(), module()) ::
+  @spec generate(Ecto.UUID.t(), Path.t(), module(), (term() -> term()) | nil) ::
           {:ok, non_neg_integer()} | {:error, error()}
-  def generate(uuid, path, projector) do
+  def generate(uuid, path, projector, probe \\ nil) do
     with {:ok, spool} <-
            Spool.open(path, disk: config(:disk), reserve_bytes: config(:reserve_bytes)) do
       result =
-        Repo.transact(fn -> {:ok, snapshot(uuid, spool, projector)} end, timeout: :infinity)
+        Repo.transact(fn -> {:ok, snapshot(uuid, spool, projector, probe)} end,
+          timeout: :infinity
+        )
 
       case result do
         {:ok, spool} ->
@@ -234,7 +239,7 @@ defmodule Rampa.Audits.Export do
     end
   end
 
-  defp snapshot(uuid, spool, projector) do
+  defp snapshot(uuid, spool, projector, probe) do
     # Antes de qualquer leitura: todas as consultas abaixo enxergam o mesmo instante.
     Repo.query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
 
@@ -248,11 +253,11 @@ defmodule Rampa.Audits.Export do
     pages = Report.export_pages(uuid)
     occurrences = rule_occurrences(uuid)
     criteria_ids = criteria_ids(uuid, pages)
-    probe({:snapshot, uuid})
+    probe(probe, {:snapshot, uuid})
 
     spool
     |> write!(header(summary, pages, projector))
-    |> write_findings(uuid, axe_versions(pages), projector)
+    |> write_findings(uuid, axe_versions(pages), projector, probe)
     |> write!(trailer(occurrences, criteria_ids))
   end
 
@@ -292,7 +297,7 @@ defmodule Rampa.Audits.Export do
     end
   end
 
-  defp write_findings(spool, uuid, axe_versions, projector) do
+  defp write_findings(spool, uuid, axe_versions, projector, probe) do
     batch_size = config(:batch_size)
 
     query =
@@ -313,7 +318,7 @@ defmodule Rampa.Audits.Export do
 
         separator = if index == 0, do: [], else: ","
         spool = write!(spool, [separator | Enum.intersperse(encoded, ",")])
-        probe({:batch, index + 1})
+        probe(probe, {:batch, index + 1})
         {spool, index + 1}
       end)
 
@@ -397,10 +402,6 @@ defmodule Rampa.Audits.Export do
 
   defp encode(value), do: Jason.encode_to_iodata!(value)
 
-  defp probe(event) do
-    case config(:probe) do
-      nil -> :ok
-      fun when is_function(fun, 1) -> fun.(event)
-    end
-  end
+  defp probe(nil, _event), do: :ok
+  defp probe(fun, event) when is_function(fun, 1), do: fun.(event)
 end

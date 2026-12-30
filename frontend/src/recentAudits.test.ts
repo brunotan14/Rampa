@@ -10,6 +10,7 @@ import {
   updateRecentStatus,
   type RecentAudit,
 } from "./recentAudits";
+import { blockLocalStorage } from "../test/storage";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -98,9 +99,7 @@ describe("recentAudits", () => {
   });
 
   it("CA4.1: com o acesso ao localStorage lançando, lê vazio e nenhuma função lança", () => {
-    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
-      throw new DOMException("bloqueado", "SecurityError");
-    });
+    blockLocalStorage();
     expect(readRecent()).toEqual([]);
     expect(() => recordRecent(base(1), at(1))).not.toThrow();
     expect(() => updateRecentStatus(id(1), "failed")).not.toThrow();

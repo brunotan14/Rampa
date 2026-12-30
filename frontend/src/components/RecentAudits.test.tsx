@@ -5,6 +5,7 @@ import { axeViolations, jsonResponse, renderRoute, testQueryClient } from "../..
 import { queryKeys } from "../api/queryKeys";
 import type { AuditSummary } from "../api/types";
 import { RECENT_KEY, readRecent, type RecentAudit } from "../recentAudits";
+import { blockLocalStorage } from "../../test/storage";
 
 const ID_A = "3f2b8c1e-7a4d-4e5f-9b0c-1d2e3f4a5b6c";
 const ID_B = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -221,9 +222,7 @@ describe("RecentAudits (RF-RA018)", () => {
   });
 
   it("CA4.1: sem armazenamento local, a seção mostra o estado vazio e nada é pedido à API", async () => {
-    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
-      throw new DOMException("bloqueado", "SecurityError");
-    });
+    blockLocalStorage();
     const { container } = renderRoute("/");
     expect(within(section()).getByRole("heading", { level: 3, name: "Nenhuma auditoria ainda" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Seu site, para todo mundo");
