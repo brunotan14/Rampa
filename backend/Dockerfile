@@ -97,6 +97,11 @@ ENV RELEASE_TMP=/app/tmp ERL_CRASH_DUMP=/app/tmp/erl_crash.dump
 # sem cópia à mão na VPS.
 COPY infra/docker-compose.prod.yml /app/deploy/docker-compose.prod.yml
 
+# O próprio `deploy.sh` viaja com a imagem, na versão que sabe ler este Compose. Quando o
+# Compose ganha uma versão nova, o `deploy.sh` instalado na VPS se reinstala a partir daqui
+# (em vez de pedir a mão): o bootstrap se atualiza sozinho, sem SSH livre na VPS.
+COPY infra/deploy.sh /app/deploy/deploy.sh
+
 # Sem privilégio (uid 65534).
 USER nobody:nogroup
 
