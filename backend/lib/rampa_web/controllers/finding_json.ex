@@ -17,9 +17,25 @@ defmodule RampaWeb.FindingJSON do
 
   def show(%{detail: %{finding: %Finding{} = finding, page: %Page{} = page} = detail}) do
     finding
-    |> data()
+    |> public(page.axe_version)
     |> Map.merge(%{
       audit_id: finding.audit_id,
+      page: %{id: page.id, url: page.url, final_url: page.final_url, title: page.title},
+      occurrences: detail.occurrences,
+      other_pages: detail.other_pages
+    })
+  end
+
+  @doc """
+  Os campos públicos do detalhe de um achado, sem a página, as ocorrências e o `audit_id`: a
+  mesma lista do detalhe (`show/1`) e da exportação em JSON (`RampaWeb.ExportJSON`, RF-RA016).
+  `axe_version` é a da página, só para achado do axe.
+  """
+  @spec public(Finding.t(), String.t() | nil) :: map()
+  def public(%Finding{} = finding, page_axe_version) do
+    finding
+    |> data()
+    |> Map.merge(%{
       help_url: help_url(raw(finding, "helpUrl")),
       nodes_total: nodes_total(raw(finding, "nodes_total")),
       who_is_affected: finding.who_is_affected,
@@ -28,11 +44,8 @@ defmodule RampaWeb.FindingJSON do
       ai_suggestion: finding.ai_suggestion,
       ai_model: finding.ai_model,
       prompt_version: finding.prompt_version,
-      axe_version: if(finding.source == :axe, do: page.axe_version),
-      inserted_at: finding.inserted_at,
-      page: %{id: page.id, url: page.url, final_url: page.final_url, title: page.title},
-      occurrences: detail.occurrences,
-      other_pages: detail.other_pages
+      axe_version: if(finding.source == :axe, do: page_axe_version),
+      inserted_at: finding.inserted_at
     })
   end
 

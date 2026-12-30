@@ -405,3 +405,89 @@ describe("Top 5 com as mensagens do axe (RF-RA007, CA2.1, CA3.2)", () => {
     expect(link).toHaveFocus();
   });
 });
+
+// --- Exportar JSON no resumo (RF-RA016, feature 005) --------------------------------------
+
+const EXPORT_PATH = `/api/audits/${AUDIT_ID}/export.json`;
+const EXPORT_DOCUMENT = '{"schema_version": "1", "audit": {"score": 0}, "findings": []}';
+
+function exportFile() {
+  return new Response(EXPORT_DOCUMENT, {
+    headers: { "Content-Type": "application/json", "Content-Length": String(new TextEncoder().encode(EXPORT_DOCUMENT).length) },
+  });
+}
+
+describe("Exportar JSON no resumo (RF-RA016)", () => {
+  const originalUrl = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  let downloads: string[] = [];
+  beforeEach(() => {
+    downloads = [];
+    URL.createObjectURL = vi.fn(() => "blob:http://localhost/relatorio");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+  });
+  afterEach(() => {
+    URL.createObjectURL = originalUrl.create;
+    URL.revokeObjectURL = originalUrl.revoke;
+    vi.restoreAllMocks();
+  });
+
+  it("CA1.1/CA2.4: nas ações do resumo concluído, baixa o arquivo pelo teclado, anuncia e mantém o foco", async () => {
+    const { container, api } = await open(completed(), { [EXPORT_PATH]: () => exportFile() });
+    const exportButton = screen.getByRole("button", { name: "Exportar JSON" });
+    expect(exportButton.closest(".rp-actions")).not.toBeNull();
+    expect(api.calls(EXPORT_PATH)).toHaveLength(0);
+
+    exportButton.focus();
+    await userEvent.keyboard("{Enter}");
+    const status = exportButton.closest(".rp-export")!.querySelector('[role="status"]')!;
+    await vi.waitFor(() => expect(status).toHaveTextContent("Arquivo preparado. O download foi iniciado."));
+    expect(downloads).toEqual([`rampa-auditoria-${AUDIT_ID}.json`]);
+    // CA1.2: o pedido não leva filtro nem cursor (o arquivo é sempre o relatório completo).
+    expect(api.calls(EXPORT_PATH).map((url) => url.search)).toEqual([""]);
+    expect(exportButton).toHaveFocus();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent(/(é|está) (acessível|conforme)/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA2.3: auditoria removida durante a visita (404) mostra a mensagem da API e a tela continua navegável", async () => {
+    const message = "Auditoria não encontrada. Confira o endereço do relatório.";
+    const { container } = await open(completed(), { [EXPORT_PATH]: () => apiError(404, "audit_not_found", message) });
+    const exportButton = screen.getByRole("button", { name: "Exportar JSON" });
+    await userEvent.click(exportButton);
+    await vi.waitFor(() => expect(exportButton).toHaveAccessibleDescription(message));
+    expect(downloads).toEqual([]);
+    expect(exportButton).toHaveFocus();
+    expect(exportButton).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("link", { name: "Ver páginas e problemas" })).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each<[AuditSummary["status"], string]>([
+    ["queued", "Auditando exemplo.com.br"],
+    ["running", "Auditando exemplo.com.br"],
+    ["failed", "A auditoria de exemplo.com.br parou"],
+    ["cancelled", "Auditoria de exemplo.com.br cancelada"],
+  ])("CA2.2: auditoria %s não oferece a exportação nem pede o arquivo", async (status, heading) => {
+    const api = stubApi({
+      [`/api/audits/${AUDIT_ID}`]: auditSummary({
+        status,
+        error: status === "failed" ? { code: "timeout", message: "A página demorou demais para carregar ou para ser analisada." } : null,
+      }),
+      [`/api/audits/${AUDIT_ID}/pages`]: { data: [] },
+    });
+    renderRoute(PATH, { socket: new FakeSocket() });
+    await screen.findByRole("heading", { level: 1, name: heading });
+    expect(screen.queryByRole("button", { name: "Exportar JSON" })).not.toBeInTheDocument();
+    expect(api.calls(EXPORT_PATH)).toHaveLength(0);
+  });
+
+  it("CA2.2: resumo que ainda não chegou ao estado concluído não mostra a exportação", async () => {
+    await endBeforeSummary(() => auditSummary({ status: "running" }));
+    expect(screen.getByText("Carregando o relatório…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Exportar JSON" })).not.toBeInTheDocument();
+  });
+});

@@ -1056,3 +1056,63 @@ defmodule RampaWeb.Schemas.AxeMessagesResponse do
     derive?: false
   )
 end
+
+defmodule RampaWeb.Schemas.ReportExport do
+  @moduledoc false
+  require OpenApiSpex
+
+  alias OpenApiSpex.Schema
+
+  # Não redefine o documento: a estrutura tem uma fonte só, o JSON Schema canônico
+  # (`shared/export/report-v1.schema.json`, `Rampa.Audits.ExportSchema`), indicado em
+  # `externalDocs`. Sem `$ref` remoto: o gerador de tipos do frontend não precisa resolvê-lo.
+  OpenApiSpex.schema(
+    %{
+      title: "ReportExport",
+      description:
+        "Relatório completo da auditoria (RF-RA016). A estrutura é definida só pelo JSON " <>
+          "Schema publicado em `GET /api/exports/schemas/1.json` (draft-07, versão do formato " <>
+          "em `schema_version`); esta especificação não a repete.",
+      type: :object,
+      additionalProperties: true,
+      externalDocs: %OpenApiSpex.ExternalDocumentation{
+        description: "JSON Schema da versão 1 do relatório exportado.",
+        url: "/api/exports/schemas/1.json"
+      }
+    },
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.ExportNotReady do
+  @moduledoc false
+  require OpenApiSpex
+
+  OpenApiSpex.schema(
+    RampaWeb.Schemas.error(
+      "ExportNotReady",
+      "A auditoria não está concluída (`queued`, `running`, `failed` ou `cancelled`): o " <>
+        "relatório completo só é exportado de uma auditoria `completed`.",
+      RampaWeb.Schemas.codes(:export_audit, 409)
+    ),
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.ExportUnavailable do
+  @moduledoc false
+  require OpenApiSpex
+
+  OpenApiSpex.schema(
+    RampaWeb.Schemas.error(
+      "ExportUnavailable",
+      "Não foi possível preparar o arquivo agora (outra exportação em andamento, falta de " <>
+        "espaço ou preparação acima do prazo). Passageiro: dá para tentar de novo.",
+      RampaWeb.Schemas.codes(:export_audit, 503)
+    ),
+    struct?: false,
+    derive?: false
+  )
+end

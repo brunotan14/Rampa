@@ -82,6 +82,18 @@ config :rampa, :scan_retry_backoff_seconds, 20
 
 config :rampa, :scanner_client, Rampa.Scanner.HTTP
 
+# Exportação do relatório em JSON (RF-RA016, `Rampa.Audits.Export`): uma por instância, da
+# preparação ao fim da transferência. O arquivo efêmero vai para `:dir` (por ambiente: dev e
+# test em `dev.exs`/`test.exs`; prod e e2e em `runtime.exs`, `EXPORT_DIR`, padrão o volume
+# `/app/exports`). Prazos em ms; o espaço livre é conferido antes de cada escrita, com a
+# reserva `:reserve_bytes`; os achados saem em lotes de `:batch_size`.
+config :rampa, :export,
+  prepare_timeout_ms: 60_000,
+  transfer_timeout_ms: 120_000,
+  batch_size: 250,
+  reserve_bytes: 64 * 1024 * 1024,
+  disk: Rampa.Audits.Export.Df
+
 # Proteção contra SSRF (RF-RA002): DNS atrás de behaviour; `:env` permite a
 # `Rampa.Application` recusar a `SSRF_ALLOWLIST` em produção.
 config :rampa, :dns_resolver, Rampa.Security.Resolver.Inet

@@ -695,6 +695,14 @@
 }
 .rp-again__error .rp-icon { margin-block-start: var(--space-1); }
 
+/* --- Exportar JSON (RF-RA016) ------------------------------------------------------------ */
+/* Resultado com ícone e texto (cor nunca sozinha); a linha quebra em 320px e com zoom. */
+.rp-export { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); max-width: var(--measure); }
+.rp-export__status { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; overflow-wrap: anywhere; }
+.rp-export__status .rp-icon { margin-block-start: var(--space-1); }
+.rp-export__status--sucesso .rp-icon { color: var(--sucesso); }
+.rp-export__status--erro { color: var(--critico); }
+
 /* --- Revelar ao rolar e elevação (06-movimento.md) ------------------------------------- */
 @media (prefers-reduced-motion: no-preference) {
   .rp-reveal {

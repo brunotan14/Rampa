@@ -101,7 +101,9 @@ test.describe("Tela de progresso (RF-RA004)", () => {
     await page.reload();
     await expect(heading).toBeVisible();
     await expect(indicator.getByText("80 de 100", { exact: true })).toBeVisible();
-    await expect(page.getByRole("status")).toBeEmpty();
+    const statuses = page.getByRole("status");
+    await expect(statuses).toHaveCount(2);
+    await expect(statuses).toHaveText(["", ""]);
     const { revision: reopenedRevision, score: reopenedScore } = await (await reopenedSummary).json();
     expect({ revision: reopenedRevision, score: reopenedScore }).toEqual(completion);
     await testInfo.attach("indicador-na-conclusao-e-na-reabertura", {
@@ -187,9 +189,10 @@ test.describe("Tela de progresso (RF-RA004)", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Relatório de exemplo.com.br" })).toBeVisible();
     await expect(page.locator('xpath=//dt[normalize-space(.)="Problemas confirmados"]/following-sibling::dd[1]')).toHaveText("2");
     await expect(page.getByRole("button", { name: "Auditar de novo" })).toBeVisible();
-    // A região viva existe (montada vazia desde o primeiro quadro), mas nada é anunciado.
-    await expect(page.locator("[aria-live]")).toHaveCount(1);
-    await expect(page.locator("[aria-live]")).toBeEmpty();
+    // As regiões da auditoria e da exportação ficam vazias ao abrir um relatório pronto.
+    const statuses = page.getByRole("status");
+    await expect(statuses).toHaveCount(2);
+    await expect(statuses).toHaveText(["", ""]);
     expect(await axeViolations(page)).toEqual([]);
   });
 

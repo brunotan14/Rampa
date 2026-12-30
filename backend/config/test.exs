@@ -46,3 +46,8 @@ config :rampa, :scanner_req_options, plug: {Req.Test, Rampa.Scanner.HTTP}
 # Build do frontend de mentira para os testes do fallback da SPA (`RampaWeb.Static`): o
 # build de verdade só existe na imagem (`backend/Dockerfile`).
 config :rampa, :static_from, Path.expand("../test/support/static", __DIR__)
+
+# Exportação em JSON (RF-RA016): diretório próprio por partição, descartável. Os testes que
+# precisam de prazos curtos ou de falta de espaço trocam os valores no próprio teste.
+config :rampa, :export,
+  dir: Path.join(System.tmp_dir!(), "rampa-exports-test#{System.get_env("MIX_TEST_PARTITION")}")
