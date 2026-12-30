@@ -42,6 +42,8 @@ const errors = {
   // Do cliente
   network_error: "Não conseguimos falar com o Rampa. Confira a sua conexão e tente de novo.",
   unexpected_response: "O Rampa respondeu de um jeito inesperado. Tente de novo em alguns instantes.",
+  // Exportação em JSON (RF-RA016): o corpo chegou com tamanho diferente do anunciado.
+  export_incomplete: "O arquivo JSON chegou incompleto, então o download não foi iniciado. Tente de novo.",
   // Criação da auditoria (RF-RA001, RF-RA002)
   unsupported_scheme: "Só endereços web (http:// ou https://) podem ser auditados.",
   invalid_url:
@@ -64,6 +66,12 @@ const errors = {
   invalid_sort: "Esta ordem não é válida. Escolha outra ordem.",
   invalid_limit: "Não foi possível carregar a lista. Recarregue a página.",
   invalid_cursor: "Não foi possível continuar a lista. Recomece do início.",
+  // Exportação em JSON (RF-RA016). Os mesmos textos do backend (`RampaWeb.ErrorMessages`);
+  // "Exportação falhou" segue design/04-conteudo.md.
+  export_not_ready:
+    "O relatório completo só pode ser exportado quando a auditoria termina com resultado. Se ela ainda está em andamento, aguarde a conclusão; se foi interrompida ou cancelada, audite de novo.",
+  export_unavailable:
+    "Não conseguimos gerar o arquivo JSON agora. Seu relatório continua salvo. Tente de novo em alguns minutos.",
   // Canal `audit:<id>`
   channel_limit_reached:
     "Esta conexão já acompanha auditorias demais ao mesmo tempo. Feche outras abas do Rampa e recarregue a página.",
@@ -292,6 +300,14 @@ export const ptBR = {
     // RF-RA029: nova auditoria da mesma URL, com chave de idempotência nova.
     again: "Auditar de novo",
     againLoading: "Iniciando…",
+    // RF-RA016: relatório completo em JSON, só da auditoria concluída. Anúncios curtos, no
+    // presente (04-conteudo.md); o sucesso diz só o que o Rampa sabe: que o download começou.
+    export: {
+      action: "Exportar JSON",
+      loading: "Preparando JSON…",
+      started: "Preparando o arquivo JSON do relatório.",
+      done: "Arquivo preparado. O download foi iniciado.",
+    },
     running: "A auditoria ainda está em andamento: o que aparece aqui pode mudar.",
     follow: "Acompanhar o andamento",
     criterion: (id: string) => `WCAG ${id}`,

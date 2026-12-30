@@ -12,6 +12,7 @@ import {
 import {
   ApiError,
   createAudit,
+  fetchAuditExport,
   getAudit,
   getAxeMessages,
   getFinding,
@@ -304,5 +305,164 @@ describe("mensagens do axe: validação integral do catálogo (CA3.1, FR-004)", 
     ["null", null],
   ])("recusa %s", async (_case, body) => {
     await expectRejected(body);
+  });
+});
+
+// --- Exportação em JSON (RF-RA016, T007) ------------------------------------------------------
+
+const EXPORT_PATH = `/api/audits/${AUDIT_ID}/export.json`;
+// Acentos e espaços de propósito: o tamanho em bytes (UTF-8) difere do número de caracteres, e
+// um parse seguido de `JSON.stringify` mudaria o texto. Zero, nulo e listas vazias no documento.
+const DOCUMENT = '{"schema_version": "1", "audit": {"score": 0, "error": null}, "pages": [], "nota": "Conteúdo não textual"}';
+const byteLength = (text: string) => new TextEncoder().encode(text).length;
+
+function exportResponse(body: string = DOCUMENT, headers: Record<string, string | null> = {}, status = 200) {
+  const all: Record<string, string> = {};
+  const defaults: Record<string, string | null> = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": String(byteLength(body)),
+    "Content-Disposition": `attachment; filename="rampa-auditoria-${AUDIT_ID}.json"`,
+    ...headers,
+  };
+  for (const [name, value] of Object.entries(defaults)) if (value !== null) all[name] = value;
+  return new Response(body, { status, headers: all });
+}
+
+describe("exportação em JSON (GET /api/audits/:id/export.json, RF-RA016)", () => {
+  it("devolve o Blob completo, sem parse, com o nome montado do id canônico", async () => {
+    const json = vi.spyOn(Response.prototype, "json");
+    const text = vi.spyOn(Response.prototype, "text");
+    // O cabeçalho diz outro nome: quem manda é o id pedido.
+    fetchMock.mockResolvedValue(exportResponse(DOCUMENT, { "Content-Disposition": 'attachment; filename="../outro.json"' }));
+    const file = await fetchAuditExport(AUDIT_ID);
+    expect(file.filename).toBe(`rampa-auditoria-${AUDIT_ID}.json`);
+    expect(file.blob.size).toBe(byteLength(DOCUMENT));
+    expect(byteLength(DOCUMENT)).toBeGreaterThan(DOCUMENT.length);
+    // Byte a byte o que chegou: zero, nulo, lista vazia e espaços preservados.
+    expect(await file.blob.text()).toBe(DOCUMENT);
+    expect(json).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
+    const { url, init } = lastCall();
+    expect(url).toBe(EXPORT_PATH);
+    expect(new Headers(init.headers).get("Accept")).toBe("application/json");
+    expect(init.method ?? "GET").toBe("GET");
+    json.mockRestore();
+    text.mockRestore();
+  });
+
+  it("aceita application/json sem parâmetros e arquivo vazio com Content-Length 0", async () => {
+    fetchMock.mockResolvedValue(exportResponse("", { "Content-Type": "application/json", "Content-Length": "0" }));
+    const file = await fetchAuditExport(AUDIT_ID);
+    expect(file.blob.size).toBe(0);
+  });
+
+  it.each<[string, string | null]>([
+    ["ausente", null],
+    ["vazio", ""],
+    ["negativo", "-1"],
+    ["decimal", "10.5"],
+    ["não numérico", "dez"],
+    ["lista repetida", `${byteLength(DOCUMENT)}, ${byteLength(DOCUMENT)}`],
+    ["acima do inteiro seguro", "9007199254740993"],
+  ])("Content-Length %s: unexpected_response, sem arquivo", async (_case, length) => {
+    fetchMock.mockResolvedValue(exportResponse(DOCUMENT, { "Content-Length": length }));
+    expect(await caught(fetchAuditExport(AUDIT_ID))).toMatchObject({ code: "unexpected_response", status: 200 });
+  });
+
+  it.each<[string, number]>([
+    ["menor (transferência cortada)", byteLength(DOCUMENT) + 10],
+    ["maior", byteLength(DOCUMENT) - 1],
+  ])("corpo %s que o Content-Length: export_incomplete, recuperável", async (_case, declared) => {
+    fetchMock.mockResolvedValue(exportResponse(DOCUMENT, { "Content-Length": String(declared) }));
+    const error = await caught(fetchAuditExport(AUDIT_ID));
+    expect(error).toMatchObject({ code: "export_incomplete", status: 200 });
+    expect(error.message).toBe("O arquivo JSON chegou incompleto, então o download não foi iniciado. Tente de novo.");
+  });
+
+  it("corpo interrompido no meio da leitura: export_incomplete", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"schema_version":'));
+        controller.error(new TypeError("terminated"));
+      },
+    });
+    fetchMock.mockResolvedValue(
+      new Response(stream, { headers: { "Content-Type": "application/json", "Content-Length": "500" } }),
+    );
+    expect((await caught(fetchAuditExport(AUDIT_ID))).code).toBe("export_incomplete");
+  });
+
+  it.each<[string, string | null]>([
+    ["HTML", "text/html; charset=utf-8"],
+    ["texto", "text/plain"],
+    ["schema+json", "application/schema+json"],
+    ["ausente", null],
+  ])("Content-Type %s: unexpected_response", async (_case, type) => {
+    fetchMock.mockResolvedValue(exportResponse(DOCUMENT, { "Content-Type": type }));
+    expect((await caught(fetchAuditExport(AUDIT_ID))).code).toBe("unexpected_response");
+  });
+
+  it("2xx que não é 200 (204, 206): unexpected_response", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204, headers: { "Content-Type": "application/json", "Content-Length": "0" } }));
+    expect(await caught(fetchAuditExport(AUDIT_ID))).toMatchObject({ code: "unexpected_response", status: 204 });
+    fetchMock.mockResolvedValue(exportResponse(DOCUMENT, {}, 206));
+    expect(await caught(fetchAuditExport(AUDIT_ID))).toMatchObject({ code: "unexpected_response", status: 206 });
+  });
+
+  it.each<[number, string, string]>([
+    [404, "audit_not_found", "Auditoria não encontrada. Confira o endereço do relatório."],
+    [
+      409,
+      "export_not_ready",
+      "O relatório completo só pode ser exportado quando a auditoria termina com resultado. Se ela ainda está em andamento, aguarde a conclusão; se foi interrompida ou cancelada, audite de novo.",
+    ],
+    [503, "export_unavailable", "Não conseguimos gerar o arquivo JSON agora. Seu relatório continua salvo. Tente de novo em alguns minutos."],
+    [500, "internal_error", "Ocorreu um erro inesperado. Tente de novo em alguns instantes."],
+  ])("HTTP %i preserva o code e a message da API", async (status, code, message) => {
+    fetchMock.mockResolvedValue(jsonResponse({ error: { code, message: `${message} (da API)` } }, { status }));
+    expect(await caught(fetchAuditExport(AUDIT_ID))).toMatchObject({ code, message: `${message} (da API)`, status });
+    // Sem `message` no corpo, o texto do i18n para o mesmo código.
+    fetchMock.mockResolvedValue(jsonResponse({ error: { code } }, { status }));
+    expect(await caught(fetchAuditExport(AUDIT_ID))).toMatchObject({ code, message, status });
+  });
+
+  it("queda de rede: network_error, status 0", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    expect(await caught(fetchAuditExport(AUDIT_ID))).toMatchObject({ code: "network_error", status: 0 });
+  });
+
+  it("id fora da forma canônica: audit_not_found sem chamar a API", async () => {
+    expect((await caught(fetchAuditExport(AUDIT_ID.toUpperCase()))).code).toBe("audit_not_found");
+    expect((await caught(fetchAuditExport("../health"))).code).toBe("audit_not_found");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("cancelamento antes da resposta passa adiante como AbortError", async () => {
+    const controller = new AbortController();
+    fetchMock.mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        }),
+    );
+    const pending = fetchAuditExport(AUDIT_ID, { signal: controller.signal });
+    expect(lastCall().init.signal).toBe(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("cancelamento durante a leitura do corpo também é AbortError, não arquivo incompleto", async () => {
+    const controller = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode("{"));
+        controller.signal.addEventListener("abort", () => stream.error(new DOMException("Aborted", "AbortError")));
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(stream, { headers: { "Content-Type": "application/json", "Content-Length": "500" } }));
+    const pending = fetchAuditExport(AUDIT_ID, { signal: controller.signal });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 });

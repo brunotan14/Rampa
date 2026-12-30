@@ -11,7 +11,9 @@
 # app sem o 200 com a credencial → rollback com o Compose e a etiqueta anteriores; primeiro deploy que falha (sem rollback);
 # migration que falha (o app novo não sobe); trava ocupada; sha inválido; Compose de outra
 # versão do bootstrap; disco cheio; .env aberto demais; sem a RAMPA_HEALTHCHECK_AUTH; pacote
-# privado no registro; limpeza das releases antigas.
+# privado no registro; limpeza das releases antigas; volume da exportação (`rampa_exports`)
+# apagado depois de voltar, por deploy ou por rollback, para uma versão que não o conhece, e
+# mantido nas que o usam.
 set -euo pipefail
 
 UBUNTU_IMAGE=ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
@@ -37,7 +39,8 @@ SHA5=5555555555555555555555555555555555555555
 
 # docker falso: registra cada chamada (com a RAMPA_TAG) em $FAKE_LOG e falha os passos de
 # $FAKE_FAIL, no formato `<passo>:<tag>` (`pull`, `migrate`, `up-postgres`, `up-scanner`,
-# `up-app`, `up-all`). `docker cp` entrega $FAKE_COMPOSE como o Compose da imagem.
+# `up-app`, `up-all`). `docker cp` entrega $FAKE_COMPOSE como o Compose da imagem. O volume `rampa_exports` existe com
+# $FAKE_EXPORTS_VOLUME=1, e `volume rm` falha com $FAKE_VOLUME_RM_FAIL=1.
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -52,6 +55,13 @@ case $1 in
     ;;
   create) echo cid-falso ;;
   cp) cp "$FAKE_COMPOSE" "$3" ;;
+  volume)
+    case $2 in
+      inspect) [ "${FAKE_EXPORTS_VOLUME:-1}" = 1 ] ;;
+      rm) [ "${FAKE_VOLUME_RM_FAIL:-0}" != 1 ] ;;
+    esac
+    exit
+    ;;
   compose)
     args=" $* "
     if [[ "$args" == *" run "* ]]; then step=migrate
@@ -95,7 +105,10 @@ fresh() {
   chmod 600 "$DIR/.env"
   export RAMPA_DIR=$DIR FAKE_LOG=$DIR/docker.log FAKE_COMPOSE=$REPO/infra/docker-compose.prod.yml
   export FAKE_FAIL="" FAKE_CURL_CODE=401 FAKE_CURL_AUTH_CODE=200 FAKE_PULL_ERROR=""
-  export FAKE_CURL_CONFIG=$DIR/curl-config.txt
+  export FAKE_CURL_CONFIG=$DIR/curl-config.txt FAKE_EXPORTS_VOLUME=1 FAKE_VOLUME_RM_FAIL=0
+  # Compose de uma versão anterior (bootstrap 1), sem o volume da exportação.
+  sed -e 's/^x-bootstrap-version: 2$/x-bootstrap-version: 1/' -e '/exports/d' \
+    "$REPO/infra/docker-compose.prod.yml" >"$DIR/compose-v1.yml"
   : >"$FAKE_LOG"
 }
 
@@ -199,7 +212,7 @@ RAMPA_MIN_FREE_MB=999999999 deploy "$SHA1"
 check "disco cheio: sai com 1 sem baixar nada" bash -c "[ $STATUS -eq 1 ] && ! grep -qF ' pull ' '$FAKE_LOG'"
 
 fresh
-sed 's/^x-bootstrap-version: 1$/x-bootstrap-version: 2/' "$REPO/infra/docker-compose.prod.yml" >"$DIR/outro.yml"
+sed 's/^x-bootstrap-version: 2$/x-bootstrap-version: 3/' "$REPO/infra/docker-compose.prod.yml" >"$DIR/outro.yml"
 FAKE_COMPOSE=$DIR/outro.yml deploy "$SHA1"
 check "Compose de outra versão do bootstrap: recusa" bash -c "[ $STATUS -eq 1 ] && ! grep -qF ' compose ' '$FAKE_LOG'"
 check "Compose de outra versão do bootstrap: explica" said "reinstale o infra/deploy.sh"
@@ -259,6 +272,49 @@ check "mantém as 3 releases mais novas" \
   [ "$(find "$DIR/releases" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" = "$SHA3 $SHA4 $SHA5 " ]
 check "apaga as imagens das antigas" called "image rm registro.test/rampa/rampa-app:$SHA1 registro.test/rampa/rampa-scanner:$SHA1"
 check "nunca apaga a atual nem a anterior" bash -c "! grep -qE 'image rm .*($SHA4|$SHA5)' '$FAKE_LOG'"
+
+echo "deploy.sh: volume da exportação (rampa_exports)"
+fresh
+check "o Compose do repositório declara o volume" grep -qE '^[[:space:]]+name: rampa_exports$' "$REPO/infra/docker-compose.prod.yml"
+deploy "$SHA1"
+check "versão que usa o volume: deploy sai com 0" status_is 0
+check "versão que usa o volume: nunca apaga" bash -c "! grep -qF 'volume rm' '$FAKE_LOG'"
+
+: >"$FAKE_LOG"
+FAKE_COMPOSE=$DIR/compose-v1.yml deploy "$SHA2"
+check "deploy de um sha antigo (Compose 1): aceito" status_is 0
+check "deploy de um sha antigo: apaga o volume" called "volume rm rampa_exports"
+check "deploy de um sha antigo: só depois de trocar o app (o exportador já parou)" \
+  [ "$(grep -oE 'wait-timeout [0-9]+ app$|volume rm rampa_exports' "$FAKE_LOG" | sed -E 's/.* //' | tr '\n' ' ')" = "app rampa_exports " ]
+check "deploy de um sha antigo: avisa" said "Volume rampa_exports apagado"
+
+: >"$FAKE_LOG"
+FAKE_EXPORTS_VOLUME=0 FAKE_COMPOSE=$DIR/compose-v1.yml deploy "$SHA3"
+check "sem o volume: não tenta apagar" bash -c "[ $STATUS -eq 0 ] && ! grep -qF 'volume rm' '$FAKE_LOG'"
+
+echo "deploy.sh: rollback para uma versão que não conhece o volume"
+fresh
+FAKE_COMPOSE=$DIR/compose-v1.yml deploy "$SHA1"
+: >"$FAKE_LOG"
+FAKE_FAIL="up-app:$SHA2" deploy "$SHA2"
+check "rollback para a versão antiga: sai com 1" status_is 1
+check "rollback para a versão antiga: volta com o Compose dela" \
+  called "RAMPA_TAG=$SHA1 compose -p rampa --env-file $DIR/.env -f $DIR/releases/$SHA1/docker-compose.prod.yml up -d --wait --wait-timeout 300 --remove-orphans"
+check "rollback para a versão antiga: apaga o volume depois de subir o app antigo" \
+  [ "$(grep -oE 'remove-orphans$|volume rm rampa_exports' "$FAKE_LOG" | tr '\n' ' ')" = "remove-orphans volume rm rampa_exports " ]
+
+fresh
+deploy "$SHA1"
+: >"$FAKE_LOG"
+FAKE_FAIL="up-app:$SHA2" deploy "$SHA2"
+check "rollback para uma versão que usa o volume: não apaga" bash -c "[ $STATUS -eq 1 ] && ! grep -qF 'volume rm' '$FAKE_LOG'"
+
+fresh
+deploy "$SHA1"
+: >"$FAKE_LOG"
+FAKE_VOLUME_RM_FAIL=1 FAKE_COMPOSE=$DIR/compose-v1.yml deploy "$SHA2"
+check "volume que não sai: o deploy segue e avisa como apagar" \
+  bash -c "[ $STATUS -eq 0 ] && grep -qF 'apague à mão: docker volume rm rampa_exports' '$DIR/out.txt'"
 
 echo "deploy.sh: $passed ok, $failures falha(s)"
 [ "$failures" -eq 0 ]

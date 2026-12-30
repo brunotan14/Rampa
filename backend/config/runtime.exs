@@ -116,6 +116,9 @@ if config_env() in [:prod, :e2e] do
 
   config :rampa, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
+  # Exportação em JSON (RF-RA016): o volume dedicado do Compose, gravável só pelo usuário do app.
+  config :rampa, :export, dir: System.get_env("EXPORT_DIR", "/app/exports")
+
   config :rampa, RampaWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     check_origin: {RampaWeb.Origins, :allowed?, []},

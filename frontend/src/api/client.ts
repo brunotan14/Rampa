@@ -242,6 +242,96 @@ export async function getAxeMessages(options: RequestOptions = {}): Promise<AxeM
   return body;
 }
 
+// --- Exportação em JSON (RF-RA016) -------------------------------------------------------
+
+/** Arquivo da exportação, pronto para baixar: o corpo intacto e o nome montado do id. */
+export interface AuditExportFile {
+  /** Corpo exatamente como chegou (nem parse, nem `JSON.stringify`): `blob.size` = `Content-Length`. */
+  blob: Blob;
+  /** `rampa-auditoria-<uuid>.json`, do id canônico pedido (contrato `exportAudit`). */
+  filename: string;
+}
+
+// Mesma forma que a API aceita: 36 caracteres, minúsculos (o resto seria 404 na API).
+const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// `Content-Length` válido: só dígitos (sem sinal, espaço, decimal ou lista "10, 10").
+const CONTENT_LENGTH = /^[0-9]+$/;
+
+/** Nome do arquivo do contrato, montado do id (não do `Content-Disposition`). */
+export function exportFilename(auditId: string): string {
+  return `rampa-auditoria-${auditId}.json`;
+}
+
+function isJsonMediaType(header: string | null): boolean {
+  return header !== null && header.split(";")[0]!.trim().toLowerCase() === "application/json";
+}
+
+function contentLength(header: string | null): number | null {
+  if (header === null || !CONTENT_LENGTH.test(header)) return null;
+  const length = Number(header);
+  return Number.isSafeInteger(length) ? length : null;
+}
+
+/** Libera a conexão de uma resposta que não vai ser lida. */
+function discard(response: Response) {
+  response.body?.cancel().catch(() => {});
+}
+
+const unexpected = (status: number) => new ApiError("unexpected_response", errorMessage("unexpected_response"), status);
+const incomplete = (status: number) => new ApiError("export_incomplete", errorMessage("export_incomplete"), status);
+
+/**
+ * Baixa o relatório completo da auditoria em JSON (`GET /api/audits/:id/export.json`).
+ *
+ * O documento vem como `Blob`, sem virar objeto JavaScript: pode ter muitos achados, e o
+ * arquivo salvo tem de ser byte a byte o que o backend gerou. Só devolve o arquivo com HTTP 200,
+ * `Content-Type: application/json` e `Content-Length` válido, e quando o corpo recebido tem
+ * exatamente esse tamanho. Erros:
+ * - da API (404 `audit_not_found`, 409 `export_not_ready`, 503 `export_unavailable`, 500), com o
+ *   `{code, message}` dela;
+ * - `network_error` sem resposta; `unexpected_response` com outro status de sucesso, outro tipo
+ *   ou `Content-Length` ausente/inválido; `export_incomplete` com corpo interrompido ou de
+ *   tamanho diferente (nada de download parcial).
+ * Cancelamento (`signal`) passa adiante como `AbortError`, em qualquer etapa.
+ */
+export async function fetchAuditExport(auditId: string, options: RequestOptions = {}): Promise<AuditExportFile> {
+  const { signal } = options;
+  if (!CANONICAL_UUID.test(auditId)) {
+    throw new ApiError("audit_not_found", errorMessage("audit_not_found"), 0);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/audits/${encode(auditId)}/export.json`, {
+      signal,
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+    });
+  } catch (cause) {
+    if (signal?.aborted) throw cause;
+    throw new ApiError("network_error", errorMessage("network_error"), 0);
+  }
+
+  if (!response.ok) throw errorFromResponse(response, await readJson(response));
+  const expected = contentLength(response.headers.get("Content-Length"));
+  if (response.status !== 200 || !isJsonMediaType(response.headers.get("Content-Type")) || expected === null) {
+    discard(response);
+    throw unexpected(response.status);
+  }
+
+  let blob: Blob;
+  try {
+    blob = await response.blob();
+  } catch (cause) {
+    // Conexão caiu ou o servidor interrompeu a transferência no meio do corpo.
+    if (signal?.aborted) throw cause;
+    throw incomplete(response.status);
+  }
+  if (signal?.aborted) throw signal.reason;
+  if (blob.size !== expected) throw incomplete(response.status);
+  return { blob, filename: exportFilename(auditId) };
+}
+
 /**
  * Cria uma auditoria. Com a mesma `idempotencyKey`, repetir o pedido (depois de uma queda de
  * rede, por exemplo) devolve o mesmo `id` sem criar outra auditoria (PRD §9).

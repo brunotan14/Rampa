@@ -26,7 +26,9 @@ name: rampa
 
 # Versão do contrato com o `infra/deploy.sh` instalado na VPS (variáveis, serviços e passos que
 # ele usa). Mudou o contrato: suba os dois juntos e reinstale o `deploy.sh` à mão.
-x-bootstrap-version: 1
+# Versão 2: o volume `rampa_exports` (exportação em JSON, RF-RA016), que o `deploy.sh` apaga
+# depois de voltar para uma versão que não o conhece.
+x-bootstrap-version: 2
 
 x-logging: &logging
   driver: json-file
@@ -118,8 +120,14 @@ services:
       AUDITS_DAILY_LIMIT: ${AUDITS_DAILY_LIMIT:-50}
       # Só o endereço do proxy reverso visto pelo app é confiável para o X-Forwarded-For.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:?defina TRUSTED_PROXIES no /opt/rampa/.env}
+      # Arquivos efêmeros da exportação em JSON (RF-RA016): volume próprio, fora do tmpfs de 64
+      # MiB e da memória do container (o relatório de 100 mil achados passa de 200 MB).
+      EXPORT_DIR: /app/exports
     volumes:
       - crops:/app/crops
+      # Gravável só pelo `nobody` (0700, herdado da imagem); nada além dos arquivos de uma
+      # exportação em andamento, apagados no fim. Na subida o app apaga os órfãos.
+      - exports:/app/exports
     tmpfs:
       - /app/tmp:size=64m,uid=65534,gid=65534
     # Sem `ports:`: só o Traefik alcança o app, pela rede `edge`.
@@ -188,3 +196,5 @@ volumes:
     name: rampa_pgdata
   crops:
     name: rampa_crops
+  exports:
+    name: rampa_exports
