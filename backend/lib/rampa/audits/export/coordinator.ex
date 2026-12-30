@@ -71,7 +71,17 @@ defmodule Rampa.Audits.Export.Coordinator do
   arquivo. Idempotente; lease que não é a atual não muda nada.
   """
   @spec release(lease()) :: :ok
-  def release(lease), do: GenServer.call(__MODULE__, {:release, lease}, :infinity)
+  def release(lease) do
+    GenServer.call(__MODULE__, {:release, lease}, :infinity)
+  catch
+    # Coordenador fora do ar (reinício do supervisor): não há vaga a liberar. O novo
+    # coordenador apaga os órfãos no `init` (`stop_previous_owners`) e nasce com `slot: nil`,
+    # então liberar é no-op. Sem isto o dono, ao cair no `after` de `reserve_and_run` com o
+    # gerador já encerrado, morria com `{:noproc, ...}` numa corrida com o `:kill` do init.
+    :exit, {:noproc, _} -> :ok
+    :exit, {:shutdown, _} -> :ok
+    :exit, {:killed, _} -> :ok
+  end
 
   @doc "Estado da vaga, para testes e diagnóstico: `:free` ou a fase da exportação."
   @spec status() :: :free | :preparing | :sending | :releasing
