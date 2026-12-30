@@ -2,14 +2,20 @@
 // em `/auditorias/:id`. Mostra: o aviso fixo de que a verificação automática não garante
 // conformidade, a barreira de login (RF-RA028), os totais por severidade separando os confirmados
 // dos que pedem confirmação, os 5 problemas mais frequentes e "Auditar de novo" (RF-RA029).
-// A pontuação (§10.6) é do M3: enquanto a API manda `score: null`, nada de número.
-// Fora no M2: Exportar PDF, Compartilhar, variação desde a última auditoria, "Quem é impactado" e
-// "Conformidade" (dependem do M3 e de contas).
+// A pontuação (§10.6, feature 004) é calculada e gravada pelo backend na conclusão da auditoria;
+// o indicador aparece com qualquer valor de 0 a 100 (zero é válido). `score: null` quer dizer
+// pontuação indisponível (relatório anterior à feature): nada de número nem anel.
+// "Exportar JSON" (RF-RA016, M3) fica nas ações do resumo pronto: auditoria em andamento ou sem
+// resultado não mostra o botão.
+// Fora do MVP: Exportar PDF, Compartilhar, variação desde a última auditoria, "Quem é impactado"
+// e "Conformidade" (dependem de contas).
 import { useEffect, useId, useRef, useState, type Ref } from "react";
-import { useWcagCriteria } from "../api/hooks";
+import { useAxeMessages, useWcagCriteria } from "../api/hooks";
 import type { AuditSummary } from "../api/types";
+import { ruleTitle } from "../axeMessages";
 import { AuditAgainButton } from "../components/AuditAgainButton";
 import { Button } from "../components/Button";
+import { ExportJsonButton } from "../components/ExportJsonButton";
 import { FindingTitle } from "../components/FindingTitle";
 import { Link } from "../components/Link";
 import { Notice } from "../components/Notice";
@@ -79,6 +85,7 @@ export function AuditReport({ auditId, host, summary, error, fetching, refetch, 
         {ready ? (
           <div className="rp-actions">
             <AuditAgainButton startUrl={summary.start_url} pageLimit={summary.page_limit} variant="secondary" />
+            <ExportJsonButton auditId={auditId} />
             <Link href={pagesPath(auditId)} standalone>
               {t.report.summary.viewPages}
             </Link>
@@ -218,6 +225,7 @@ function SeverityTable({ summary }: { summary: AuditSummary }) {
 
 function TopIssues({ auditId, summary }: { auditId: string; summary: AuditSummary }) {
   const catalog = useWcagCriteria();
+  const messages = useAxeMessages();
   const top = summary.top_issues;
   return (
     <Reveal as="section" className="rp-section" aria-labelledby="mais-frequentes">
@@ -236,30 +244,34 @@ function TopIssues({ auditId, summary }: { auditId: string; summary: AuditSummar
         <>
           <p className="rp-caption">{t.report.summary.top.note}</p>
           <ol className="rp-top">
-            {top.map((issue, index) => (
-              <Reveal as="li" step={index} key={`${issue.rule_id}:${issue.sample_finding_id}`} className="rp-panel rp-panel--lift">
-                <div className="rp-card__meta">
-                  <SeverityBadge level={fromApiSeverity(issue.severity)} />
-                </div>
-                <h3 className="rp-h3 rp-top__title">
-                  <span className="rp-sr">{t.report.summary.top.rank(index + 1)}</span>
-                  <FindingTitle finding={issue} />
-                </h3>
-                <p className="rp-caption">
-                  {[
-                    t.report.summary.top.pages(issue.pages_affected),
-                    t.report.summary.top.occurrences(issue.occurrences),
-                    criteriaText(issue.wcag_criteria, catalog.data),
-                  ].join(t.report.separator)}
-                </p>
-                <Link href={findingPath(auditId, issue.sample_finding_id)} standalone>
-                  {t.report.summary.top.details}{" "}
-                  <span className="rp-sr">
-                    {t.report.summary.top.detailsOf} <FindingTitle finding={issue} />
-                  </span>
-                </Link>
-              </Reveal>
-            ))}
+            {top.map((issue, index) => {
+              // Traduz só com a amostra do axe (`source`); sem ela, o `help` original (CA3.2).
+              const title = ruleTitle(issue, issue.source, messages.data);
+              return (
+                <Reveal as="li" step={index} key={`${issue.rule_id}:${issue.sample_finding_id}`} className="rp-panel rp-panel--lift">
+                  <div className="rp-card__meta">
+                    <SeverityBadge level={fromApiSeverity(issue.severity)} />
+                  </div>
+                  <h3 className="rp-h3 rp-top__title">
+                    <span className="rp-sr">{t.report.summary.top.rank(index + 1)}</span>
+                    <FindingTitle title={title} />
+                  </h3>
+                  <p className="rp-caption">
+                    {[
+                      t.report.summary.top.pages(issue.pages_affected),
+                      t.report.summary.top.occurrences(issue.occurrences),
+                      criteriaText(issue.wcag_criteria, catalog.data),
+                    ].join(t.report.separator)}
+                  </p>
+                  <Link href={findingPath(auditId, issue.sample_finding_id)} standalone>
+                    {t.report.summary.top.details}{" "}
+                    <span className="rp-sr">
+                      {t.report.summary.top.detailsOf} <FindingTitle title={title} />
+                    </span>
+                  </Link>
+                </Reveal>
+              );
+            })}
           </ol>
           <Link href={pagesPath(auditId)} standalone>
             {t.report.summary.top.all}

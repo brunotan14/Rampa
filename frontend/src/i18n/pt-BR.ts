@@ -42,6 +42,8 @@ const errors = {
   // Do cliente
   network_error: "Não conseguimos falar com o Rampa. Confira a sua conexão e tente de novo.",
   unexpected_response: "O Rampa respondeu de um jeito inesperado. Tente de novo em alguns instantes.",
+  // Exportação em JSON (RF-RA016): o corpo chegou com tamanho diferente do anunciado.
+  export_incomplete: "O arquivo JSON chegou incompleto, então o download não foi iniciado. Tente de novo.",
   // Criação da auditoria (RF-RA001, RF-RA002)
   unsupported_scheme: "Só endereços web (http:// ou https://) podem ser auditados.",
   invalid_url:
@@ -64,6 +66,12 @@ const errors = {
   invalid_sort: "Esta ordem não é válida. Escolha outra ordem.",
   invalid_limit: "Não foi possível carregar a lista. Recarregue a página.",
   invalid_cursor: "Não foi possível continuar a lista. Recomece do início.",
+  // Exportação em JSON (RF-RA016). Os mesmos textos do backend (`RampaWeb.ErrorMessages`);
+  // "Exportação falhou" segue design/04-conteudo.md.
+  export_not_ready:
+    "O relatório completo só pode ser exportado quando a auditoria termina com resultado. Se ela ainda está em andamento, aguarde a conclusão; se foi interrompida ou cancelada, audite de novo.",
+  export_unavailable:
+    "Não conseguimos gerar o arquivo JSON agora. Seu relatório continua salvo. Tente de novo em alguns minutos.",
   // Canal `audit:<id>`
   channel_limit_reached:
     "Esta conexão já acompanha auditorias demais ao mesmo tempo. Feche outras abas do Rampa e recarregue a página.",
@@ -127,7 +135,7 @@ export const ptBR = {
       title: "Um relatório que todo mundo entende",
       note: "Exemplo com dados fictícios.",
       score: 72,
-      scoreText: "Para quem decide: uma nota, o que ela significa e o que fazer primeiro.",
+      scoreText: "Para quem decide: um indicador, o que ele significa e o que fazer primeiro.",
       summaryTitle: "47 problemas em 56 páginas",
       barLabel: "Problemas por severidade no exemplo",
       counts: { critico: 5, serio: 8, moderado: 11, menor: 12, revisao: 11 },
@@ -292,6 +300,14 @@ export const ptBR = {
     // RF-RA029: nova auditoria da mesma URL, com chave de idempotência nova.
     again: "Auditar de novo",
     againLoading: "Iniciando…",
+    // RF-RA016: relatório completo em JSON, só da auditoria concluída. Anúncios curtos, no
+    // presente (04-conteudo.md); o sucesso diz só o que o Rampa sabe: que o download começou.
+    export: {
+      action: "Exportar JSON",
+      loading: "Preparando JSON…",
+      started: "Preparando o arquivo JSON do relatório.",
+      done: "Arquivo preparado. O download foi iniciado.",
+    },
     running: "A auditoria ainda está em andamento: o que aparece aqui pode mudar.",
     follow: "Acompanhar o andamento",
     criterion: (id: string) => `WCAG ${id}`,
@@ -358,8 +374,8 @@ export const ptBR = {
         pages: "Páginas analisadas",
         failed: "Páginas com falha",
       },
-      scoreText:
-        "Conta só os problemas que a verificação automática confirmou; os que pedem confirmação manual ficam de fora.",
+      // Frase de apoio do ScoreIndicator (PRD §10.6 e §15): o cálculo exclui o que pede confirmação.
+      scoreText: "Achados que pedem confirmação manual ficam fora do cálculo.",
       severity: {
         title: "Problemas por severidade",
         barLabel: "Problemas por severidade, com os que pedem confirmação",
@@ -474,6 +490,8 @@ export const ptBR = {
       source: "Origem",
       elements: (n: number) => `Elementos afetados (${formatNumber(n)})`,
       elementPrefix: "Ver o problema no elemento",
+      /** Entre o seletor e o título do problema no nome do link ("… no elemento main > img: Texto alternativo das imagens"). */
+      elementTitleSeparator: ": ",
       noSelector: "Elemento sem seletor",
     },
     passed: {
@@ -502,6 +520,9 @@ export const ptBR = {
       },
       who: "Quem é afetado",
       fix: "Como corrigir",
+      // CA1.4: o axe não conseguiu decidir; a orientação da regra vale se a pessoa confirmar o
+      // problema na ocorrência. Vem antes da orientação, que fica num parágrafo próprio.
+      reviewGuidance: "Verifique o elemento e, se confirmar o problema, siga esta orientação:",
       axeSays: "O que o axe-core diz, em inglês:",
       docs: (rule: string) => `Regra ${rule} na documentação do axe-core (em inglês)`,
       aside: "Detalhes do problema",

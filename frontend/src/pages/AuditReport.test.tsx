@@ -1,9 +1,20 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { stubApi } from "../../test/api";
+import { apiError, stubApi, type Handler } from "../../test/api";
 import { FakeSocket } from "../../test/fakeSocket";
-import { AUDIT_ID, FINDING_ID, WCAG_CRITERIA_PATH, auditSummary, progress, wcagCatalog } from "../../test/fixtures";
-import { axeViolations, renderRoute } from "../../test/render";
+import {
+  AUDIT_ID,
+  AXE_COLOR_CONTRAST,
+  AXE_IMAGE_ALT,
+  AXE_MESSAGES_PATH,
+  FINDING_ID,
+  WCAG_CRITERIA_PATH,
+  auditSummary,
+  axeMessages,
+  progress,
+  wcagCatalog,
+} from "../../test/fixtures";
+import { axeViolations, jsonResponse, renderRoute } from "../../test/render";
 import type { AuditSummary } from "../api/types";
 import { SUMMARY_RETRIES, SUMMARY_RETRY_MS } from "./AuditReport";
 
@@ -132,7 +143,7 @@ describe("Relatório resumido (RF-RA005)", () => {
       `/auditorias/${AUDIT_ID}/paginas?revisao=sim`,
     );
 
-    // §10.6 é do M3: com `score: null` não há número nem anel.
+    // Sem pontuação gravada (`score: null`, relatório anterior à feature 004): sem número nem anel.
     expect(screen.queryByText("Indicador de problemas encontrados automaticamente")).not.toBeInTheDocument();
     expect(screen.queryByText("de 100")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Auditar de novo" })).toBeInTheDocument();
@@ -176,11 +187,6 @@ describe("Relatório resumido (RF-RA005)", () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 
-  it("com pontuação (M3), mostra o indicador com o rótulo do §10.6", async () => {
-    await open(completed({ score: 72 }));
-    expect(screen.getByText("Indicador de problemas encontrados automaticamente")).toBeInTheDocument();
-    expect(screen.getByText("72")).toBeInTheDocument();
-  });
 
   it("páginas com falha numa auditoria concluída aparecem num card próprio", async () => {
     await open(completed({ pages_found: 3, pages_scanned: 2, pages_failed: 1 }));
@@ -237,5 +243,251 @@ describe("Relatório resumido (RF-RA005)", () => {
     done = true;
     await userEvent.click(within(error).getByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText("Problemas confirmados", { selector: "dt" })).toBeInTheDocument();
+  });
+});
+
+// --- Pontuação no resumo (RF-RA005, PRD §10.6, feature 004) --------------------------------
+
+const SCORE_LABEL = "Indicador de problemas encontrados automaticamente";
+const SCORE_TEXT = "Achados que pedem confirmação manual ficam fora do cálculo.";
+const DISCLAIMER =
+  "A verificação automática não garante conformidade e não substitui a avaliação com pessoas e tecnologias assistivas.";
+
+/** Texto do indicador sem o SVG: o que sobra quando o anel não é visto nem lido. */
+function scoreTextWithoutRing(figure: HTMLElement) {
+  const copy = figure.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("svg").forEach((svg) => svg.remove());
+  return copy.textContent;
+}
+
+describe("Pontuação no resumo (RF-RA005, §10.6, feature 004)", () => {
+  it("CA1.2: com pontuação, número, rótulo, faixa, texto de apoio e o aviso de limites estão em texto; o anel é decorativo", async () => {
+    const { container } = await open(completed({ score: 72 }));
+    const figure = screen.getByRole("figure");
+    // Toda a informação está no texto, na ordem de leitura, sem depender do anel nem da cor.
+    expect(scoreTextWithoutRing(figure)).toBe(`${SCORE_LABEL}72 de 100Precisa de atenção${SCORE_TEXT}`);
+    expect(within(figure).getByText(SCORE_LABEL)).toBeInTheDocument();
+    expect(within(figure).getByText("de 100")).toBeInTheDocument();
+    expect(within(figure).getByText("Precisa de atenção")).toBeInTheDocument();
+    expect(within(figure).getByText(SCORE_TEXT)).toBeInTheDocument();
+    // O anel: escondido do leitor de tela, sem foco e sem texto próprio.
+    const ring = figure.querySelector("svg")!;
+    expect(ring).toHaveAttribute("aria-hidden", "true");
+    expect(ring).toHaveAttribute("focusable", "false");
+    expect(ring.textContent).toBe("");
+    expect(figure.querySelectorAll("a, button, input, select, textarea, [tabindex]")).toHaveLength(0);
+    expect(within(figure).queryByRole("meter")).not.toBeInTheDocument();
+    expect(within(figure).queryByRole("img")).not.toBeInTheDocument();
+    // Aviso de limites do RF-RA005 junto com o indicador.
+    expect(screen.getByText(DISCLAIMER)).toBeInTheDocument();
+    // §10.6: nunca "nota" nem promessa de conformidade.
+    expect(document.body).not.toHaveTextContent(/\bnota\b/i);
+    expect(document.body).not.toHaveTextContent(/(é|está) (acessível|conforme)/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each([
+    [0, "Barreiras graves"],
+    [100, "Excelente"],
+  ])("CA1.3: pontuação %i é um valor válido: aparece 'N de 100' com a faixa '%s' em texto", async (score, band) => {
+    const { container } = await open(completed({ score }));
+    const figure = screen.getByRole("figure");
+    expect(scoreTextWithoutRing(figure)).toBe(`${SCORE_LABEL}${score} de 100${band}${SCORE_TEXT}`);
+    expect(screen.getByText(DISCLAIMER)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/(é|está) (acessível|conforme)/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA2.3: sem pontuação (null), nada de número, rótulo ou anel; contadores, falhas e o resto do relatório continuam", async () => {
+    const { container } = await open(completed({ score: null, pages_found: 3, pages_scanned: 2, pages_failed: 1 }));
+    expect(screen.queryByRole("figure")).not.toBeInTheDocument();
+    // Nem o anel (os ícones dos cards continuam, por isso a busca é pela classe do indicador).
+    expect(container.querySelector(".rp-score, .rp-score__ring")).toBeNull();
+    expect(screen.queryByText(SCORE_LABEL)).not.toBeInTheDocument();
+    expect(screen.queryByText(SCORE_TEXT)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/de 100/);
+
+    const stat = (term: string) => screen.getByText(term, { selector: "dt" }).nextElementSibling;
+    expect(stat("Problemas confirmados")).toHaveTextContent("6");
+    expect(stat("Páginas analisadas")).toHaveTextContent("2");
+    expect(stat("Páginas com falha")).toHaveTextContent("1");
+    expect(screen.getByText(DISCLAIMER)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Problemas confirmados e para confirmar, por severidade" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Os problemas mais frequentes" })).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+});
+
+// --- Mensagens do axe em português no top 5 (RF-RA007, feature 003) -----------------------
+
+const SAMPLE_AI = "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c1";
+const SAMPLE_CONTRAST = "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0";
+
+/** Top 5 com as três situações de origem da amostra: axe, ausente (backend anterior) e IA. */
+function withSources() {
+  const [alt, contrast] = completed().top_issues;
+  return completed({
+    top_issues: [
+      { ...alt!, source: "axe" },
+      { ...contrast!, help: "Elements must meet minimum color contrast ratio thresholds" },
+      { ...alt!, source: "ai", help: "Imagem com texto alternativo genérico", severity: "moderate", sample_finding_id: SAMPLE_AI },
+    ],
+  });
+}
+
+function topItems() {
+  const top = screen.getByRole("heading", { level: 2, name: "Os problemas mais frequentes" }).closest("section")!;
+  return within(top).getAllByRole("listitem");
+}
+
+const detailsLink = (item: HTMLElement) => within(item).getByRole("link", { name: /^Ver detalhes do problema/ });
+
+describe("Top 5 com as mensagens do axe (RF-RA007, CA2.1, CA3.2)", () => {
+  it("traduz só a amostra do axe; sem source, o help em inglês marcado; da IA, o título próprio em português", async () => {
+    const { container } = await open(withSources(), { [AXE_MESSAGES_PATH]: axeMessages() });
+    await vi.waitFor(() => expect(within(topItems()[0]!).getByRole("heading", { level: 3 })).toHaveTextContent(AXE_IMAGE_ALT.title));
+    const [axe, unknown, ai] = topItems();
+
+    expect(within(axe!).getByRole("heading", { level: 3 })).toHaveTextContent(`1º: ${AXE_IMAGE_ALT.title}`);
+    expect(axe!.querySelector("[lang]")).toBeNull();
+    expect(detailsLink(axe!)).toHaveAccessibleName(`Ver detalhes do problema ${AXE_IMAGE_ALT.title}`);
+    expect(detailsLink(axe!)).toHaveAttribute("href", `/auditorias/${AUDIT_ID}/problemas/${FINDING_ID}`);
+
+    // Backend anterior (sem `source`): não traduz, mesmo com a regra no catálogo.
+    const english = "Elements must meet minimum color contrast ratio thresholds";
+    expect(within(unknown!).getByRole("heading", { level: 3 })).toHaveTextContent(`2º: ${english}`);
+    expect(unknown).not.toHaveTextContent(AXE_COLOR_CONTRAST.title);
+    expect(within(unknown!).getByRole("heading", { level: 3 }).querySelector('[lang="en"]')).toHaveTextContent(english);
+    expect(detailsLink(unknown!)).toHaveAccessibleName(`Ver detalhes do problema ${english}`);
+    expect(detailsLink(unknown!)).toHaveAttribute("href", `/auditorias/${AUDIT_ID}/problemas/${SAMPLE_CONTRAST}`);
+
+    // Outra origem com o mesmo rule_id: o título da amostra, em português, sem lang="en".
+    expect(within(ai!).getByRole("heading", { level: 3 })).toHaveTextContent("3º: Imagem com texto alternativo genérico");
+    expect(ai!.querySelector("[lang]")).toBeNull();
+    expect(detailsLink(ai!)).toHaveAccessibleName("Ver detalhes do problema Imagem com texto alternativo genérico");
+    expect(detailsLink(ai!)).toHaveAttribute("href", `/auditorias/${AUDIT_ID}/problemas/${SAMPLE_AI}`);
+    // Severidade e contagens continuam.
+    expect(axe).toHaveTextContent("Crítico");
+    expect(axe).toHaveTextContent("Em 1 página · 2 ocorrências · WCAG 1.1.1");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each<[string, Handler]>([
+    ["404", () => new Response("Not Found", { status: 404 })],
+    ["500", () => apiError(500, "internal_error", "Erro.")],
+    ["falha de rede", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["200 fora do contrato", { messages: "nada" }],
+  ])("CA3.1: catálogo com %s: a amostra do axe fica com o help em inglês marcado, sem erro na tela", async (_case, messages) => {
+    await open(withSources(), { [AXE_MESSAGES_PATH]: messages });
+    const [axe] = topItems();
+    expect(within(axe!).getByRole("heading", { level: 3 }).querySelector('[lang="en"]')).toHaveTextContent(
+      "Images must have alternative text",
+    );
+    expect(detailsLink(axe!)).toHaveAccessibleName("Ver detalhes do problema Images must have alternative text");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("CA3.1: o catálogo chega com o foco no link do top 5: mesmo link, nome traduzido, foco mantido", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await open(withSources(), {
+      [AXE_MESSAGES_PATH]: async () => {
+        await gate;
+        return jsonResponse(axeMessages());
+      },
+    });
+    const link = detailsLink(topItems()[0]!);
+    expect(link).toHaveAccessibleName("Ver detalhes do problema Images must have alternative text");
+    act(() => link.focus());
+    await act(async () => release());
+    await vi.waitFor(() => expect(link).toHaveAccessibleName(`Ver detalhes do problema ${AXE_IMAGE_ALT.title}`));
+    expect(detailsLink(topItems()[0]!)).toBe(link);
+    expect(link).toHaveFocus();
+  });
+});
+
+// --- Exportar JSON no resumo (RF-RA016, feature 005) --------------------------------------
+
+const EXPORT_PATH = `/api/audits/${AUDIT_ID}/export.json`;
+const EXPORT_DOCUMENT = '{"schema_version": "1", "audit": {"score": 0}, "findings": []}';
+
+function exportFile() {
+  return new Response(EXPORT_DOCUMENT, {
+    headers: { "Content-Type": "application/json", "Content-Length": String(new TextEncoder().encode(EXPORT_DOCUMENT).length) },
+  });
+}
+
+describe("Exportar JSON no resumo (RF-RA016)", () => {
+  const originalUrl = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  let downloads: string[] = [];
+  beforeEach(() => {
+    downloads = [];
+    URL.createObjectURL = vi.fn(() => "blob:http://localhost/relatorio");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+  });
+  afterEach(() => {
+    URL.createObjectURL = originalUrl.create;
+    URL.revokeObjectURL = originalUrl.revoke;
+    vi.restoreAllMocks();
+  });
+
+  it("CA1.1/CA2.4: nas ações do resumo concluído, baixa o arquivo pelo teclado, anuncia e mantém o foco", async () => {
+    const { container, api } = await open(completed(), { [EXPORT_PATH]: () => exportFile() });
+    const exportButton = screen.getByRole("button", { name: "Exportar JSON" });
+    expect(exportButton.closest(".rp-actions")).not.toBeNull();
+    expect(api.calls(EXPORT_PATH)).toHaveLength(0);
+
+    exportButton.focus();
+    await userEvent.keyboard("{Enter}");
+    const status = exportButton.closest(".rp-export")!.querySelector('[role="status"]')!;
+    await vi.waitFor(() => expect(status).toHaveTextContent("Arquivo preparado. O download foi iniciado."));
+    expect(downloads).toEqual([`rampa-auditoria-${AUDIT_ID}.json`]);
+    // CA1.2: o pedido não leva filtro nem cursor (o arquivo é sempre o relatório completo).
+    expect(api.calls(EXPORT_PATH).map((url) => url.search)).toEqual([""]);
+    expect(exportButton).toHaveFocus();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent(/(é|está) (acessível|conforme)/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA2.3: auditoria removida durante a visita (404) mostra a mensagem da API e a tela continua navegável", async () => {
+    const message = "Auditoria não encontrada. Confira o endereço do relatório.";
+    const { container } = await open(completed(), { [EXPORT_PATH]: () => apiError(404, "audit_not_found", message) });
+    const exportButton = screen.getByRole("button", { name: "Exportar JSON" });
+    await userEvent.click(exportButton);
+    await vi.waitFor(() => expect(exportButton).toHaveAccessibleDescription(message));
+    expect(downloads).toEqual([]);
+    expect(exportButton).toHaveFocus();
+    expect(exportButton).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("link", { name: "Ver páginas e problemas" })).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each<[AuditSummary["status"], string]>([
+    ["queued", "Auditando exemplo.com.br"],
+    ["running", "Auditando exemplo.com.br"],
+    ["failed", "A auditoria de exemplo.com.br parou"],
+    ["cancelled", "Auditoria de exemplo.com.br cancelada"],
+  ])("CA2.2: auditoria %s não oferece a exportação nem pede o arquivo", async (status, heading) => {
+    const api = stubApi({
+      [`/api/audits/${AUDIT_ID}`]: auditSummary({
+        status,
+        error: status === "failed" ? { code: "timeout", message: "A página demorou demais para carregar ou para ser analisada." } : null,
+      }),
+      [`/api/audits/${AUDIT_ID}/pages`]: { data: [] },
+    });
+    renderRoute(PATH, { socket: new FakeSocket() });
+    await screen.findByRole("heading", { level: 1, name: heading });
+    expect(screen.queryByRole("button", { name: "Exportar JSON" })).not.toBeInTheDocument();
+    expect(api.calls(EXPORT_PATH)).toHaveLength(0);
+  });
+
+  it("CA2.2: resumo que ainda não chegou ao estado concluído não mostra a exportação", async () => {
+    await endBeforeSummary(() => auditSummary({ status: "running" }));
+    expect(screen.getByText("Carregando o relatório…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Exportar JSON" })).not.toBeInTheDocument();
   });
 });

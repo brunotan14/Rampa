@@ -4,21 +4,29 @@
 // confirme manualmente"; seletor, trecho de HTML, ocorrências e onde mais aparece. "Quem é
 // afetado" segue o FR-008 (texto do achado; senão, o de cada critério). "Critérios relacionados"
 // traz nível, resumo, link da W3C em português e as recomendações do eMAG que citam cada
-// critério (M3). "Como corrigir" ainda mostra a mensagem do axe (em inglês) e o link da regra.
+// critério (M3). O título e "Como corrigir" usam as mensagens do axe em português (feature 003,
+// `src/axeMessages.ts`): orientação própria do achado; senão a da regra do axe; para o achado que
+// o axe não decidiu, enquadrada como verificação. O diagnóstico original da ocorrência (inglês,
+// `lang="en"`) e o link da documentação continuam visíveis.
 // Fora: recorte de tela (M4), CodeDiff, Confirmar / Não é um problema / Marcar como corrigido
 // (pós-MVP).
 //
-// FR-017: o corpo só é montado com o achado e o catálogo dos critérios (que chegou, falhou ou
-// passou de `CATALOG_WAIT_MS`). Depois de montado, nenhuma seção entra nem sai por causa do
-// catálogo: quem já está lendo não vê o texto mudar de lugar. Só os rótulos curtos dos critérios
-// trocam sozinhos se o catálogo chegar depois. Catálogo com falha: a tela fica como no M2.
+// FR-017 (feature 002): o corpo só é montado com o achado e os catálogos (critérios WCAG e
+// mensagens do axe: cada um chegou ou falhou, ou passou de `CATALOG_WAIT_MS`). Depois de montado,
+// nenhuma seção entra ou sai por causa do catálogo WCAG: as seções e o texto dos critérios ficam
+// como na montagem; só os rótulos curtos da lateral trocam no mesmo elemento.
+// Mensagens do axe que chegam depois da montagem (CA1.1, feature 003): o título troca no mesmo h1
+// e a orientação da regra entra **dentro** de "Como corrigir", já montada, antes do diagnóstico
+// original, sem remontar a seção nem os nós que já estão lá (o foco fica onde está) e sem anúncio
+// automático. A orientação própria do achado nunca é trocada pela do catálogo. Catálogo com
+// falha: os textos originais, sem mensagem de erro.
 import { Fragment, useEffect, useState } from "react";
 import { useParams } from "react-router";
-import { useFinding, usePages, useWcagCriteria } from "../api/hooks";
+import { useAxeMessages, useFinding, usePages, useWcagCriteria } from "../api/hooks";
 import type { FindingDetail, WcagCriterion } from "../api/types";
+import { fixGuidance, ruleTitle, type AxeCatalog } from "../axeMessages";
 import { AxeText } from "../components/AxeText";
 import { CodeBlock } from "../components/CodeBlock";
-import { findingTitleText } from "../components/FindingTitle";
 import { Link } from "../components/Link";
 import { Reveal } from "../components/Reveal";
 import { ReviewBadge } from "../components/ReviewBadge";
@@ -45,33 +53,41 @@ export function FindingPage() {
   return <FindingView key={`${id}/${findingId}`} auditId={id} findingId={findingId} />;
 }
 
-/** Quanto o corpo espera o catálogo dos critérios antes de aparecer sem ele (FR-017). */
+/** Quanto o corpo espera os catálogos antes de aparecer sem eles (FR-017). */
 export const CATALOG_WAIT_MS = 1500;
 
+interface BodyCatalogs {
+  catalog: CriteriaCatalog | null;
+}
+
 /**
- * Catálogo para o corpo do detalhe: `body` fica `null` até o achado e o catálogo (que chegou,
- * falhou ou passou de `CATALOG_WAIT_MS`) estarem decididos, e daí em diante guarda o catálogo
- * daquele momento (ou `null`, sem ele). `live` é o catálogo de agora, para os rótulos curtos.
+ * Catálogos para o corpo do detalhe: `body` fica `null` até o achado e os dois catálogos (cada
+ * um chegou ou falhou, ou passou `CATALOG_WAIT_MS`) estarem decididos, e daí em diante guarda o
+ * catálogo WCAG daquele momento (ou `null`, sem ele), que decide as seções. `live` e `liveAxe`
+ * são os de agora: os rótulos curtos da lateral, o título e a orientação de "Como corrigir" (a
+ * query das mensagens não perde os dados depois de recebê-los: `staleTime` infinito, sem novas
+ * tentativas).
  */
-function useCatalogForBody(findingReady: boolean) {
+function useCatalogsForBody(findingReady: boolean) {
   const catalog = useWcagCriteria();
+  const axe = useAxeMessages();
   const [waited, setWaited] = useState(false);
-  const settled = catalog.isSuccess || catalog.isError || waited;
+  const settled = ((catalog.isSuccess || catalog.isError) && (axe.isSuccess || axe.isError)) || waited;
   useEffect(() => {
     if (settled) return;
     const timer = setTimeout(() => setWaited(true), CATALOG_WAIT_MS);
     return () => clearTimeout(timer);
   }, [settled]);
-  const [body, setBody] = useState<{ catalog: CriteriaCatalog | null } | null>(null);
-  // Estado derivado na renderização (padrão do React): fixa o catálogo uma vez, ao montar o corpo.
+  const [body, setBody] = useState<BodyCatalogs | null>(null);
+  // Estado derivado na renderização (padrão do React): fixa os catálogos uma vez, ao montar o corpo.
   if (body === null && findingReady && settled) setBody({ catalog: catalog.data ?? null });
-  return { body, live: catalog.data ?? null };
+  return { body, live: catalog.data ?? null, liveAxe: axe.data ?? null };
 }
 
 function FindingView({ auditId, findingId }: { auditId: string; findingId: string }) {
   const { summary, refetchInterval } = useLiveAudit(auditId);
   const finding = useFinding(auditId, findingId, { refetchInterval });
-  const { body, live } = useCatalogForBody(finding.data !== undefined);
+  const { body, live, liveAxe } = useCatalogsForBody(finding.data !== undefined);
   const host = hostOf(summary.data?.start_url);
   // Com o achado na mão e o catálogo ainda sem decisão, a tela segue em "carregando" (o h1 é o
   // mesmo elemento). Sem o achado, valem os estados de sempre (carregando, 404, erro).
@@ -85,8 +101,9 @@ function FindingView({ auditId, findingId }: { auditId: string; findingId: strin
   return (
     <ReportScreen
       query={query}
-      title={findingTitleText}
-      lang={(data) => (data.help ? "en" : undefined)}
+      // O título troca no mesmo h1 se as mensagens do axe chegarem depois do corpo (CA3.1).
+      title={(data) => ruleTitle(data, data.source, liveAxe).text}
+      lang={(data) => ruleTitle(data, data.source, liveAxe).lang}
       loadingTitle={t.report.finding.loadingTitle}
       loadingText={t.report.finding.loading}
       notFound={{
@@ -107,7 +124,15 @@ function FindingView({ auditId, findingId }: { auditId: string; findingId: strin
         </div>
       )}
     >
-      {(data) => <FindingBody auditId={auditId} finding={data} catalog={body?.catalog ?? null} liveCatalog={live} />}
+      {(data) => (
+        <FindingBody
+          auditId={auditId}
+          finding={data}
+          catalog={body?.catalog ?? null}
+          axeCatalog={liveAxe}
+          liveCatalog={live}
+        />
+      )}
     </ReportScreen>
   );
 }
@@ -127,12 +152,18 @@ function FindingBody({
   auditId,
   finding,
   catalog,
+  axeCatalog,
   liveCatalog,
 }: {
   auditId: string;
   finding: FindingDetail;
   /** Catálogo de quando o corpo foi montado: decide as seções. */
   catalog: CriteriaCatalog | null;
+  /**
+   * Mensagens do axe de agora: decidem a orientação de "Como corrigir". Chegaram depois da
+   * montagem: a orientação entra na seção já montada (CA1.1), nos mesmos lugares fixos abaixo.
+   */
+  axeCatalog: AxeCatalog | null;
   /** Catálogo de agora: só os rótulos curtos da lateral. */
   liveCatalog: CriteriaCatalog | null;
 }) {
@@ -144,6 +175,7 @@ function FindingBody({
   const criteria = criteriaFor(finding.wcag_criteria, catalog);
   const known = criteria.flatMap((ref) => (ref.criterion ? [ref.criterion] : []));
   const who = whoIsAffected(finding, criteria);
+  const guidance = fixGuidance(finding, axeCatalog);
   const times = t.report.finding.stats.times;
   return (
     <div className="rp-detail">
@@ -206,7 +238,10 @@ function FindingBody({
           <h2 id="como-corrigir" className="rp-h3">
             {t.report.finding.fix}
           </h2>
-          {finding.how_to_fix && <p>{finding.how_to_fix}</p>}
+          {/* Lugares fixos entre os filhos da seção: a orientação que chega depois (CA1.1) entra
+              aqui sem remontar o diagnóstico nem o link, que seguem com o foco que tiverem. */}
+          {guidance?.review && <p>{t.report.finding.reviewGuidance}</p>}
+          {guidance && <p>{guidance.text}</p>}
           {finding.source === "axe" && finding.message && (
             <>
               <p className="rp-caption">{t.report.finding.axeSays}</p>

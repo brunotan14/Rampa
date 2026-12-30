@@ -141,7 +141,7 @@
             "type": "integer"
           },
           "score": {
-            "description": "Indicador de problemas encontrados automaticamente (PRD §10.6). `null` até o M3.",
+            "description": "Indicador de problemas encontrados automaticamente (PRD §10.6): inteiro de 0 a 100, gravado na conclusão da auditoria, com a média das páginas analisadas com sucesso. `null` quando indisponível: auditoria não concluída, sem página analisada com sucesso ou relatório concluído antes da entrega da pontuação (legado).",
             "maximum": 100,
             "minimum": 0,
             "nullable": true,
@@ -201,6 +201,61 @@
           "inserted_at"
         ],
         "title": "AuditSummary",
+        "type": "object"
+      },
+      "AxeMessage": {
+        "additionalProperties": false,
+        "description": "Título e orientação em português de uma regra do axe (RF-RA007). O cliente cruza pelo `rule_id` dos achados de origem `axe` e das regras aprovadas.",
+        "properties": {
+          "how_to_fix": {
+            "description": "Orientação de correção no nível da regra, sem afirmar que a ocorrência é um problema certo. A orientação própria do achado (`how_to_fix`), quando houver, tem precedência.",
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rule_id": {
+            "example": "image-alt",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "title": {
+            "description": "Nome curto do que a regra verifica. Vale para o problema, para a ocorrência que pede revisão e para a regra aprovada.",
+            "example": "Texto alternativo das imagens",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "title",
+          "how_to_fix"
+        ],
+        "title": "AxeMessage",
+        "type": "object"
+      },
+      "AxeMessagesResponse": {
+        "additionalProperties": false,
+        "description": "Catálogo das mensagens do axe em português do Brasil, uma por regra que o scanner roda, em ordem crescente de `rule_id`, sem repetição. Conteúdo fixo, igual para todas as auditorias, inclusive as gravadas antes dele.",
+        "properties": {
+          "content_version": {
+            "description": "Muda quando um `rule_id`, título ou orientação do catálogo muda.",
+            "pattern": "^[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AxeMessage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "content_version",
+          "messages"
+        ],
+        "title": "AxeMessagesResponse",
         "type": "object"
       },
       "CreateAuditRefused": {
@@ -316,6 +371,70 @@
           "error"
         ],
         "title": "DnsError",
+        "type": "object"
+      },
+      "ExportNotReady": {
+        "additionalProperties": false,
+        "description": "A auditoria não está concluída (`queued`, `running`, `failed` ou `cancelled`): o relatório completo só é exportado de uma auditoria `completed`.",
+        "properties": {
+          "error": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "description": "Código estável do erro, para o cliente decidir o que fazer.",
+                "enum": [
+                  "export_not_ready"
+                ],
+                "type": "string"
+              },
+              "message": {
+                "description": "Mensagem em português do Brasil, pronta para exibir.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ExportNotReady",
+        "type": "object"
+      },
+      "ExportUnavailable": {
+        "additionalProperties": false,
+        "description": "Não foi possível preparar o arquivo agora (outra exportação em andamento, falta de espaço ou preparação acima do prazo). Passageiro: dá para tentar de novo.",
+        "properties": {
+          "error": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "description": "Código estável do erro, para o cliente decidir o que fazer.",
+                "enum": [
+                  "export_unavailable"
+                ],
+                "type": "string"
+              },
+              "message": {
+                "description": "Mensagem em português do Brasil, pronta para exibir.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ExportUnavailable",
         "type": "object"
       },
       "Finding": {
@@ -1181,6 +1300,16 @@
         "title": "RateLimitError",
         "type": "object"
       },
+      "ReportExport": {
+        "additionalProperties": true,
+        "description": "Relatório completo da auditoria (RF-RA016). A estrutura é definida só pelo JSON Schema publicado em `GET /api/exports/schemas/1.json` (draft-07, versão do formato em `schema_version`); esta especificação não a repete.",
+        "externalDocs": {
+          "description": "JSON Schema da versão 1 do relatório exportado.",
+          "url": "/api/exports/schemas/1.json"
+        },
+        "title": "ReportExport",
+        "type": "object"
+      },
       "SeverityTotals": {
         "additionalProperties": false,
         "description": "Achados confirmados (`needs_review = false`) por severidade, com os nomes do axe.",
@@ -1243,6 +1372,15 @@
               "serious",
               "moderate",
               "minor"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "description": "Origem do achado de `sample_finding_id` (o mesmo que dá o `help`). Opcional: versões anteriores do backend não o enviam. O cliente só aplica as mensagens do axe em português (`GET /api/axe/messages`) quando é `axe`.",
+            "enum": [
+              "axe",
+              "ai",
+              "heuristic"
             ],
             "type": "string"
           },
@@ -1880,6 +2018,165 @@
         "summary": "Resumo de uma auditoria",
         "tags": [
           "auditorias"
+        ]
+      }
+    },
+    "/api/audits/{id}/export.json": {
+      "get": {
+        "callbacks": {},
+        "description": "Relatório completo de uma auditoria concluída (RF-RA016): resumo, pontuação, cobertura, todas as páginas com as regras aprovadas e todos os achados, sem filtro nem paginação, com os textos em português e as referências WCAG/eMAG. Só dados públicos. O documento segue o JSON Schema de `externalDocs` (versão em `schema_version`). Os cabeçalhos de sucesso só saem com o arquivo completo pronto.",
+        "externalDocs": {
+          "description": "JSON Schema do documento (versão 1).",
+          "url": "/api/exports/schemas/1.json"
+        },
+        "operationId": "exportAudit",
+        "parameters": [
+          {
+            "description": "Id da auditoria (UUID na forma canônica).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportExport"
+                }
+              }
+            },
+            "description": "Relatório completo",
+            "headers": {
+              "Cache-Control": {
+                "description": "Sempre `no-store, no-transform`: nada em cache, e nenhum proxy comprime ou altera o corpo (o cliente confere o tamanho recebido com o `Content-Length`). Sem `Content-Encoding`.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-store, no-transform"
+                  ],
+                  "type": "string"
+                },
+                "style": "simple"
+              },
+              "Content-Disposition": {
+                "description": "Sempre `attachment; filename=\"rampa-auditoria-<uuid>.json\"`, com o id canônico da auditoria.",
+                "required": true,
+                "schema": {
+                  "pattern": "^attachment; filename=\"rampa-auditoria-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json\"$",
+                  "type": "string"
+                },
+                "style": "simple"
+              },
+              "Content-Length": {
+                "description": "Tamanho do documento completo, em bytes.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "style": "simple"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditNotFound"
+                }
+              }
+            },
+            "description": "Auditoria não encontrada"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportNotReady"
+                }
+              }
+            },
+            "description": "Auditoria não concluída"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "description": "Erro inesperado"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportUnavailable"
+                }
+              }
+            },
+            "description": "Exportação indisponível agora"
+          }
+        },
+        "summary": "Exporta o relatório completo em JSON",
+        "tags": [
+          "exportação"
+        ]
+      }
+    },
+    "/api/axe/messages": {
+      "get": {
+        "callbacks": {},
+        "description": "Título e orientação de correção em português do Brasil para cada regra do axe, por `rule_id`. Sem parâmetros. O cliente busca uma vez por sessão e aplica só aos achados de origem `axe` e às regras aprovadas; regra ausente, ou qualquer falha, mostra os textos originais do axe.",
+        "operationId": "listAxeMessages",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AxeMessagesResponse"
+                }
+              }
+            },
+            "description": "Catálogo"
+          }
+        },
+        "summary": "Mensagens do axe em português",
+        "tags": [
+          "mensagens do axe"
+        ]
+      }
+    },
+    "/api/exports/schemas/1.json": {
+      "get": {
+        "callbacks": {},
+        "description": "JSON Schema draft-07, autocontido, da versão 1 do relatório exportado (`schema_version` \"1\"). Conteúdo fixo, igual para todas as auditorias.",
+        "operationId": "getReportExportSchema",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/schema+json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Documento JSON Schema (draft-07).",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "JSON Schema draft-07"
+          }
+        },
+        "summary": "JSON Schema do relatório exportado",
+        "tags": [
+          "exportação"
         ]
       }
     },

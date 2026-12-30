@@ -1,7 +1,10 @@
 // Card de problema resumido (design/components/IssueCard, variante "Resumido"): uma regra com os
 // elementos afetados. O título é um h3 (a tecla H do leitor de tela lista os problemas como um
-// índice); o card não é clicável por inteiro: cada elemento é um link para o detalhe.
+// índice); o card não é clicável por inteiro: cada elemento é um link para o detalhe. O título
+// (em português para regra do axe conhecida, `src/axeMessages.ts`) vai também no nome de cada
+// link, depois do seletor: na lista de links do leitor de tela, cada um diz o problema (CA2.1).
 import type { Finding } from "../api/types";
+import { ruleTitle, type AxeCatalog } from "../axeMessages";
 import { criteriaText, type CriteriaCatalog } from "../criteria";
 import { t } from "../i18n";
 import { confidenceBand, findingPath } from "../report";
@@ -41,14 +44,18 @@ export function FindingGroup({
   auditId,
   group,
   catalog,
+  messages,
 }: {
   auditId: string;
   group: FindingGroupData;
   /** Catálogo dos critérios WCAG: com ele, número e título; sem ele, só o número. */
   catalog?: CriteriaCatalog | null;
+  /** Mensagens do axe em português: sem elas, o título original. */
+  messages?: AxeCatalog | null;
 }) {
   const titleId = useId();
   const { first, findings } = group;
+  const title = ruleTitle(first, first.source, messages);
   return (
     <article className="rp-card" aria-labelledby={titleId}>
       <div className="rp-card__head">
@@ -57,7 +64,7 @@ export function FindingGroup({
           <ReviewBadge finding={{ ...first, confidence: null }} />
         </div>
         <h3 id={titleId} className="rp-card__title">
-          <FindingTitle finding={first} />
+          <FindingTitle title={title} />
         </h3>
       </div>
       <dl className="rp-card__dl">
@@ -79,6 +86,10 @@ export function FindingGroup({
               <Link href={findingPath(auditId, finding.id)} className="rp-elements__link" id={findingLinkId(finding.id)}>
                 <span className="rp-sr">{t.report.group.elementPrefix}</span>{" "}
                 {finding.selector ? <code>{finding.selector}</code> : t.report.group.noSelector}
+                <span className="rp-sr">
+                  {t.report.group.elementTitleSeparator}
+                  <FindingTitle title={title} />
+                </span>
               </Link>
               {finding.needs_review && finding.source !== "axe" && finding.confidence !== null && (
                 <span className="rp-caption">

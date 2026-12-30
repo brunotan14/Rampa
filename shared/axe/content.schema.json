@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AxeMessagesContent",
+  "description": "Formato de `shared/axe/messages.pt-BR.json` (RF-RA007): título e orientação em português do Brasil para cada regra do axe que o scanner roda. O backend valida o arquivo na compilação (`Rampa.AxeMessages.Catalog`) e falha o build se ele estiver fora deste schema; as regras que um JSON Schema não expressa (`rule_id` sem repetição e em ordem, texto sem espaço nas pontas nem caractere de controle) também são conferidas lá. O scanner confere a cobertura das regras que o axe-core resolvido realmente roda com `AXE_TAGS` (`scanner/test/axe-messages-coverage.test.ts`).",
+  "$comment": "Mudou este schema: confira `Rampa.AxeMessages.Catalog`, o schema `AxeMessagesResponse` do OpenAPI e rode `make openapi` e `make api-types`.",
+  "type": "object",
+  "required": ["source", "editorial_version", "messages"],
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "description": "Base editorial: o locale do axe-core de onde os textos partiram (atribuição em `NOTICE.md`). Não é servida pela API e não entra no `content_version`.",
+      "type": "object",
+      "required": ["package", "version", "locale", "license"],
+      "additionalProperties": false,
+      "properties": {
+        "package": { "const": "axe-core" },
+        "version": {
+          "description": "Versão do axe-core cujo locale serviu de base na última revisão editorial.",
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "locale": { "const": "pt_BR" },
+        "license": { "const": "MPL-2.0" }
+      }
+    },
+    "editorial_version": {
+      "description": "Data da última revisão editorial (AAAA-MM-DD, com `.N` para uma segunda revisão no mesmo dia). O histórico fica em `NOTICE.md`. Não é servida pela API: o `content_version` sai do conteúdo servido.",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(\\.[1-9]\\d*)?$"
+    },
+    "messages": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": { "$ref": "#/definitions/AxeMessage" }
+    }
+  },
+  "definitions": {
+    "RuleId": {
+      "title": "RuleId",
+      "description": "Identificador da regra do axe, ex.: \"image-alt\".",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 128
+    },
+    "AxeMessage": {
+      "title": "AxeMessage",
+      "description": "Título e orientação de uma regra do axe.",
+      "type": "object",
+      "required": ["rule_id", "title", "how_to_fix"],
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": { "$ref": "#/definitions/RuleId" },
+        "title": {
+          "description": "Nome curto do que a regra verifica, em caixa de frase. Serve para o problema, para a ocorrência que pede revisão e para a regra aprovada: não afirma que há um problema.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "how_to_fix": {
+          "description": "Orientação de correção no nível da regra, sem afirmar que a ocorrência é um problema certo (vale também para `needs_review`) e sem prometer conformidade.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        }
+      }
+    }
+  }
+}

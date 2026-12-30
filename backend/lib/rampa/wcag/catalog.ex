@@ -6,7 +6,9 @@ defmodule Rampa.Wcag.Catalog do
 
   O schema `shared/wcag/content.schema.json` (JSON Schema draft-07, validado com
   `ex_json_schema`) é lido e resolvido na compilação deste módulo, como em
-  `Rampa.Scanner.Contract`. Depois do schema, `build/2` confere o que um JSON Schema não
+  `Rampa.Scanner.Contract`. A leitura dos arquivos, a validação pelo schema, as regras de
+  texto e o cálculo do `content_version` são os comuns aos catálogos compilados
+  (`Rampa.CompiledCatalog`). Depois do schema, `build/2` confere o que um JSON Schema não
   expressa:
 
     * os 55 critérios A e AA da WCAG 2.2 estão todos lá, cada um com o nível certo; fora deles,
@@ -25,41 +27,17 @@ defmodule Rampa.Wcag.Catalog do
   cita) é ignorada.
   """
 
-  @dir Path.expand("../../../../shared/wcag", __DIR__)
+  alias Rampa.CompiledCatalog
+
+  @dir CompiledCatalog.dir("wcag")
   @schema_path Path.join(@dir, "content.schema.json")
   @external_resource @schema_path
 
   @doc "Lê e decodifica um JSON de `shared/wcag/`; arquivo ausente ou inválido é `CompileError`."
   @spec read!(Path.t()) :: term()
-  def read!(path) do
-    with {:ok, json} <- File.read(path),
-         {:ok, decoded} <- Jason.decode(json) do
-      decoded
-    else
-      {:error, %Jason.DecodeError{} = error} ->
-        raise CompileError,
-          description: "#{path} não é um JSON válido: #{Exception.message(error)}"
+  def read!(path), do: CompiledCatalog.read!(path, "conteúdo dos critérios WCAG")
 
-      {:error, reason} ->
-        raise CompileError,
-          description:
-            "conteúdo dos critérios WCAG não encontrado em #{path} " <>
-              "(#{:file.format_error(reason)}): o build do backend precisa de shared/ ao lado " <>
-              "de backend/"
-    end
-  end
-
-  @schema (case File.read(@schema_path) do
-             {:ok, json} ->
-               Jason.decode!(json)
-
-             {:error, reason} ->
-               raise CompileError,
-                 description:
-                   "schema do conteúdo WCAG não encontrado em #{@schema_path} " <>
-                     "(#{:file.format_error(reason)}): o build do backend precisa de shared/ " <>
-                     "ao lado de backend/"
-           end)
+  @schema CompiledCatalog.schema!(@schema_path, "do conteúdo WCAG")
 
   @root ExJsonSchema.Schema.resolve(@schema)
 
@@ -134,8 +112,6 @@ defmodule Rampa.Wcag.Catalog do
   # inglês) e o caminho no site do eMAG, só ASCII visível.
   @fragment ~r/\A[a-z0-9]+(-[a-z0-9]+)*\z/
   @url_path ~r/\A[!-~]*\z/
-
-  @control_chars ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u
 
   @type emag_ref :: %{id: String.t(), title: String.t()}
 
@@ -221,12 +197,8 @@ defmodule Rampa.Wcag.Catalog do
   ordem interna dos mapas, que muda entre execuções da VM.
   """
   @spec content_version(sources(), [criterion()]) :: String.t()
-  def content_version(sources, criteria) do
-    :sha256
-    |> :crypto.hash(encode(sources, criteria))
-    |> Base.encode16(case: :lower)
-    |> binary_part(0, 12)
-  end
+  def content_version(sources, criteria),
+    do: CompiledCatalog.content_version(encode(sources, criteria))
 
   @doc """
   JSON do catálogo com a ordem das chaves do contrato (`contracts/wcag-criteria.md`). Sem
@@ -274,15 +246,8 @@ defmodule Rampa.Wcag.Catalog do
       schema_errors(:emag, "emag-3.1.pt-BR.json", emag_doc)
   end
 
-  defp schema_errors(kind, file, doc) do
-    case ExJsonSchema.Validator.validate_fragment(@root, Map.fetch!(@fragments, kind), doc) do
-      :ok ->
-        []
-
-      {:error, errors} ->
-        Enum.map(errors, fn {message, path} -> "#{file} #{path}: #{message}" end)
-    end
-  end
+  defp schema_errors(kind, file, doc),
+    do: CompiledCatalog.schema_errors(@root, Map.fetch!(@fragments, kind), file, doc)
 
   # Critérios
 
@@ -402,26 +367,9 @@ defmodule Rampa.Wcag.Catalog do
           Enum.join(prefixes, ", ")
   end
 
-  defp text_errors(where, item, fields) do
-    Enum.flat_map(fields, fn field ->
-      case text_problem(item[field]) do
-        nil -> []
-        problem -> ["#{where}: #{field} #{problem}"]
-      end
-    end)
-  end
+  defp text_errors(where, item, fields), do: CompiledCatalog.text_errors(where, item, fields)
 
-  defp text_problem(text) do
-    cond do
-      Regex.match?(@control_chars, text) -> "tem caractere de controle"
-      String.trim(text) != text -> "tem espaço no começo ou no fim"
-      true -> nil
-    end
-  end
-
-  defp duplicates(ids, message) do
-    for {id, count} <- Enum.frequencies(ids), count > 1, do: message.(id)
-  end
+  defp duplicates(ids, message), do: CompiledCatalog.duplicates(ids, message)
 
   defp sort_ids(ids), do: Enum.sort_by(ids, &sort_key/1)
 

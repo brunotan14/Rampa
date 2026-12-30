@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import {
   A11Y_MEDIA,
   axeViolations,
@@ -12,19 +13,27 @@ import {
 } from "../tests/a11y.js";
 import {
   createAudit,
+  fixtureHits,
   fixtureUrl,
   getAudit,
+  getAxeMessages,
   getFinding,
   getPage,
+  getWcagCriteria,
   listFindings,
   listPages,
   newClientIp,
   waitForAuditEnd,
   type AuditSummary,
+  type AxeCatalog,
   type Finding,
+  type Severity,
+  type TopIssue,
 } from "./support/api.js";
 import { openBrowserPage } from "./support/browser.js";
 import { attachObserved, requireObserved, requirement } from "./support/evidence.js";
+import { downloadReport, EXPORT_ACTION, exportPath, type ExportDocument, type ExportFinding } from "./support/export.js";
+import { env } from "./support/env.js";
 import { screenTexts } from "./support/messages.js";
 
 // RF-RA005, RF-RA006, RF-RA007 e RF-RA017 pelo navegador, contra o backend real: o relatório da
@@ -39,6 +48,41 @@ import { screenTexts } from "./support/messages.js";
 const FIXTURE = "relatorio-variado.html";
 const HOST = "fixtures";
 const PAGE_TITLE = "Problemas de severidades diferentes";
+const SCORE_LABEL = "Indicador de problemas encontrados automaticamente";
+const SCORE_SUPPORT = "Achados que pedem confirmação manual ficam fora do cálculo.";
+const SCORE_WEIGHTS = { critical: 10, serious: 5, moderate: 2, minor: 1 } satisfies Record<Severity, number>;
+type ExpectedRule = { id: string; impact: Severity; nodes: number };
+
+// Resultados de scanner/test/fixtures/{relatorio-variado,limpa}.expected.json. O runner
+// recebe só o contexto e2e/. Cada linha é uma regra distinta, mesmo com mais de um nó.
+const VARIED_RULES: ExpectedRule[] = [
+  { id: "aria-deprecated-role", impact: "minor", nodes: 1 },
+  { id: "button-name", impact: "critical", nodes: 1 },
+  { id: "color-contrast", impact: "serious", nodes: 1 },
+  { id: "image-alt", impact: "critical", nodes: 2 },
+  { id: "link-name", impact: "serious", nodes: 1 },
+  { id: "meta-viewport", impact: "moderate", nodes: 1 },
+];
+const CLEAN_RULES: ExpectedRule[] = [];
+const VARIED_SCORE = 100 - VARIED_RULES.reduce((cost, rule) => cost + SCORE_WEIGHTS[rule.impact], 0);
+const CLEAN_SCORE = 100 - CLEAN_RULES.reduce((cost, rule) => cost + SCORE_WEIGHTS[rule.impact], 0);
+
+const SCORE_CALCULATION =
+  "CA1.1: Dado que uma página analisada tem uma regra crítica com várias ocorrências, uma séria, uma moderada e uma menor, além de verificações aprovadas e achados pendentes de revisão, quando a auditoria termina, então o resumo mostra 82 de 100.";
+const SCORE_READABLE =
+  "CA1.2: Dado que uma auditoria concluída tem um indicador disponível, quando consulto o resumo, então encontro o número junto do rótulo “Indicador de problemas encontrados automaticamente” e o aviso sobre os limites da verificação automática. As duas informações podem ser lidas sem depender da cor ou do anel.";
+const SCORE_CLEAN =
+  "CA1.3: Dado que uma página foi analisada com sucesso e não tem problemas automáticos confirmados, quando a auditoria termina, então o resumo exibe 100 de 100.";
+const SCORE_REOPEN =
+  "CA2.2: Dado que acompanho uma auditoria em andamento, quando a varredura termina com sucesso e o resumo fica disponível, então vejo a mesma pontuação ao chegar ao relatório pelo fluxo de progresso e ao reabri-lo.";
+
+const EXPORT_COMPLETE = "CA1.1: Dada uma auditoria concluída, quando aciono “Exportar JSON” no resumo, então recebo um arquivo JSON válido, identificado com a auditoria, contendo seu resumo, todas as páginas e todos os achados persistidos, com os vínculos entre eles.";
+const EXPORT_EMPTY_PAGE = "CA1.3: Dada uma auditoria concluída com uma página analisada e outra com falha, quando exporto o relatório, então recebo ambas as páginas, seus estados, contagens e erros disponíveis, além da mesma pontuação do resumo. Uma página sem achados aparece no arquivo.";
+const EXPORT_LOCALIZED = "CA1.4: Dado um relatório com conteúdo localizado disponível, quando abro o JSON exportado, então encontro os títulos e orientações em português, as referências WCAG/eMAG aplicáveis e o diagnóstico original disponível. “Quem é afetado” segue a precedência do PRD, usando o texto próprio do achado ou o dos critérios conhecidos quando disponível.";
+const EXPORT_VERSION = "CA2.1: Dado um arquivo exportado, quando verifico seu formato, então ele identifica a versão do schema e atende à definição publicada dessa versão, incluindo o aviso sobre os limites da verificação automática e o significado da pontuação quando disponível.";
+const EXPORT_UNAVAILABLE = "CA2.2: Dada uma auditoria ainda em andamento ou uma auditoria encerrada sem resultado bem-sucedido, quando consulto a tela correspondente ou solicito uma exportação diretamente, então a exportação completa fica indisponível e recebo uma explicação adequada ao estado.";
+const EXPORT_MISSING = "CA2.3: Dada uma auditoria removida ou inexistente, ou uma falha de rede durante a solicitação, quando tento exportar, então recebo uma mensagem em português e consigo continuar a navegação. Após uma falha temporária, posso repetir a solicitação.";
+const EXPORT_PUBLIC = "CA2.5: Dada uma auditoria com metadados internos preenchidos, quando exporto seu relatório, então o arquivo contém apenas os dados públicos do relatório e o conteúdo necessário para interpretá-los. Hash do IP do solicitante, chave de idempotência, dados de infraestrutura, segredos e dados brutos internos ficam ausentes.";
 
 const TOTALS =
   "RF-RA005: Totais por severidade, separando \"automático\" de \"revisão necessária\". (M2: Totais numa tabela com \"Confirmados automaticamente\" × \"Pedem confirmação manual\" (`totals_by_severity` × `needs_review_by_severity`).)";
@@ -59,8 +103,6 @@ const DETAIL_ELEMENT = "RF-RA007: Elemento afetado: seletor, trecho de HTML e re
 const A11Y =
   "RNF-RA001: Acessibilidade da própria interface: WCAG 2.2 AA. CI falha com qualquer violação do axe nas telas do Rampa.";
 
-/** Texto do link de cada elemento afetado, antes do seletor (ou de "Elemento sem seletor"). */
-const ELEMENT_LINK = "Ver o problema no elemento";
 const NO_SELECTOR = "Elemento sem seletor";
 
 test.describe.configure({ mode: "serial" });
@@ -98,34 +140,253 @@ function countText(n: number, filtered: boolean): string {
   return `${n} ${n === 1 ? "problema" : "problemas"}${filtered ? " com estes filtros." : "."}`;
 }
 
-/** O que vem depois de "Ver o problema no elemento" em cada link da lista, em ordem alfabética. */
+function expectExportInterpretation(exported: ExportDocument) {
+  expect(exported.schema_version).toBe("1");
+  expect(exported.locale).toBe("pt-BR");
+  expect(exported.score_label).toBe(SCORE_LABEL);
+  expect(exported.disclaimer).toBe(screenTexts.disclaimer);
+}
+
+function expectPublicFields(value: unknown): void {
+  if (!value || typeof value !== "object") return;
+  const privateFields = ["requester_ip_hash", "idempotency_key", "raw", "crop_path", "job", "job_id", "jobs", "password", "secret"];
+  for (const [key, child] of Object.entries(value)) {
+    expect(privateFields).not.toContain(key);
+    expectPublicFields(child);
+  }
+}
+
+function findingLinks(page: Page): Locator {
+  const path = `/auditorias/${report.id}/problemas/`;
+  return page.getByRole("tabpanel").getByRole("link").and(page.locator(`[href^="${path}"]`));
+}
+
+/** Seletor mostrado em cada link de achado, em ordem alfabética. */
 async function shownSelectors(page: Page): Promise<string[]> {
-  const links = page.getByRole("link", { name: new RegExp(`^${ELEMENT_LINK} `) });
-  const texts = await links.evaluateAll((all) => all.map((a) => (a.textContent ?? "").replace(/\s+/g, " ").trim()));
-  return texts.map((text) => text.slice(ELEMENT_LINK.length).trim()).sort();
+  const selectors = await findingLinks(page).evaluateAll(
+    (links, noSelector) =>
+      links.map((link) => {
+        const selector = link.querySelector("code")?.textContent?.replace(/\s+/g, " ").trim();
+        if (selector !== undefined) return selector;
+        return link.textContent?.includes(noSelector) ? noSelector : "";
+      }),
+    NO_SELECTOR,
+  );
+  return selectors.sort();
 }
 
 const selectorsOf = (findings: Finding[]) => findings.map((f) => f.selector ?? NO_SELECTOR).sort();
 
 /** O link de um achado na lista da página, pelo endereço exato do detalhe. */
 function findingLink(page: Page, findingId: string): Locator {
-  return page
-    .getByRole("link", { name: new RegExp(`^${ELEMENT_LINK} `) })
-    .and(page.locator(`[href="/auditorias/${report.id}/problemas/${findingId}"]`));
+  return findingLinks(page).and(page.locator(`[href="/auditorias/${report.id}/problemas/${findingId}"]`));
+}
+
+function scoreFigure(page: Page): Locator {
+  return page.getByRole("figure").filter({ has: page.getByText(SCORE_LABEL, { exact: true }) });
+}
+
+function reportHeading(page: Page): Locator {
+  return page.getByRole("heading", { level: 1, name: `Relatório de ${HOST}`, exact: true });
+}
+
+function reportStats(page: Page): Locator {
+  return page.getByText("Problemas confirmados", { exact: true });
+}
+
+function reportRuleTitle(issue: Pick<TopIssue, "rule_id" | "source" | "help">, catalog: AxeCatalog): string {
+  const translated = issue.source === "axe" ? catalog.messages.find((entry) => entry.rule_id === issue.rule_id) : undefined;
+  return translated?.title ?? issue.help ?? `Regra ${issue.rule_id}`;
 }
 
 test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", () => {
   test(
+    "RF-RA005 CA1.1 e CA1.2: a fixture variada vale 67, com rótulo, faixa, aviso e reabertura",
+    { annotation: [requirement(SCORE_CALCULATION), requirement(SCORE_READABLE)] },
+    async ({ browser, request }, testInfo) => {
+      const { id, pageId, audit } = report;
+      const findings = await listFindings(request, id);
+      const scannedPage = await getPage(request, id, pageId);
+      const confirmed = findings.filter((finding) => finding.source === "axe" && !finding.needs_review);
+      const expectedFindings = VARIED_RULES.flatMap(
+        ({ id, impact, nodes }) => Array.from({ length: nodes }, () => `${id}:${impact}`),
+      ).sort();
+
+      await withBrowserPage(browser, async (page) => {
+        const path = `/auditorias/${id}`;
+        await page.goto(path);
+        await expect(reportStats(page)).toBeVisible();
+        const first = {
+          text: await scoreFigure(page).allTextContents(),
+          visible: await scoreFigure(page).isVisible(),
+        };
+
+        await page.reload();
+        await expect(reportStats(page)).toBeVisible();
+        const reopened = await getAudit(request, id);
+
+        await attachObserved(testInfo, {
+          fixture: FIXTURE,
+          expected: { rules: VARIED_RULES, score: VARIED_SCORE },
+          api: { score: audit.score, revision: audit.revision, reopened: reopened.score, reopenedRevision: reopened.revision },
+          findings: findings.map(({ rule_id, severity, source, needs_review }) => ({ rule_id, severity, source, needs_review })),
+          passes: scannedPage.passed_rules?.map(({ rule_id }) => rule_id),
+          screen: { path, first, reopened: await scoreFigure(page).allTextContents() },
+        });
+
+        expect(confirmed.map(({ rule_id, severity }) => `${rule_id}:${severity}`).sort()).toEqual(expectedFindings);
+        expect(findings.filter((finding) => finding.needs_review).map(({ rule_id }) => rule_id).sort())
+          .toEqual(["color-contrast", "server-side-image-map"]);
+        expect(scannedPage.passed_rules?.map(({ rule_id }) => rule_id))
+          .toEqual(expect.arrayContaining(["document-title", "html-has-lang"]));
+        expect(audit.score).toBe(VARIED_SCORE);
+        expect(reopened.score).toBe(VARIED_SCORE);
+        expect(reopened.revision).toBe(audit.revision);
+        expect(first.visible).toBe(true);
+        expect(first.text.join(" ")).toContain(`${VARIED_SCORE} de 100`);
+        const figure = scoreFigure(page);
+        await expect(figure).toHaveAccessibleName(new RegExp(`${SCORE_LABEL} ${VARIED_SCORE} de 100 Precisa de atenção`));
+        await expect(figure.getByText(SCORE_SUPPORT, { exact: true })).toBeVisible();
+        await expect(figure.locator("svg")).toHaveAttribute("aria-hidden", "true");
+        await expect(figure.locator("svg")).toHaveAttribute("focusable", "false");
+        await expect(page.getByText(screenTexts.disclaimer, { exact: true })).toBeVisible();
+      });
+    },
+  );
+
+  test(
+    "RF-RA005 CA1.3 e CA2.2: a página limpa vale 100 no relatório da varredura e na reabertura",
+    { annotation: [requirement(SCORE_CLEAN), requirement(SCORE_REOPEN), requirement(EXPORT_EMPTY_PAGE), requirement(EXPORT_VERSION)] },
+    async ({ browser, request }, testInfo) => {
+      const { context, page } = await openBrowserPage(browser);
+      const restReads: Promise<Pick<AuditSummary, "status" | "score" | "revision">>[] = [];
+      const channelEnds: Pick<AuditSummary, "score" | "revision">[] = [];
+      const snapshots: { status: AuditSummary["status"]; revision: number }[] = [];
+      page.on("response", (response) => {
+        if (response.ok() && /\/api\/audits\/[^/?]+$/.test(response.url())) {
+          restReads.push(response.json().then(({ status, score, revision }: AuditSummary) => ({ status, score, revision })));
+        }
+      });
+      page.on("websocket", (socket) => {
+        if (new URL(socket.url()).pathname !== "/socket/websocket") return;
+        socket.on("framereceived", ({ payload }) => {
+          const [, , topic, event, body] = JSON.parse(payload.toString());
+          if (typeof topic !== "string" || !topic.startsWith("audit:")) return;
+          if (event === "audit_completed") channelEnds.push({ score: body.score, revision: body.revision });
+          if (event === "phx_reply" && body.response?.progress) {
+            snapshots.push({ status: body.response.progress.status, revision: body.response.revision });
+          }
+        });
+      });
+
+      try {
+        const fixture = "limpa.html";
+        await page.goto("/");
+        await page.getByRole("textbox", { name: "Endereço do site" }).fill(fixtureUrl(fixture));
+        const created = page.waitForResponse(
+          (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/audits",
+        );
+        await page.getByRole("button", { name: "Auditar", exact: true }).click();
+        const creation = await created;
+        expect(creation.status(), await creation.text()).toBe(202);
+        const { id } = (await creation.json()) as { id: string };
+        const path = `/auditorias/${id}`;
+        await expect(page).toHaveURL(new RegExp(`${path}$`));
+
+        const viewReport = page.getByRole("button", { name: "Ver relatório", exact: true });
+        await expect(viewReport.or(reportHeading(page)).first()).toBeVisible({ timeout: 60_000 });
+        const enteredViaProgress = await viewReport.isVisible();
+        const announcements = (await page.getByRole("status").allTextContents()).filter(Boolean);
+        if (enteredViaProgress) {
+          await viewReport.press("Enter");
+          await expect(reportHeading(page)).toBeFocused();
+        }
+        await expect(reportStats(page)).toBeVisible();
+        const first = {
+          text: await scoreFigure(page).allTextContents(),
+          visible: await scoreFigure(page).isVisible(),
+        };
+        const summary = await getAudit(request, id);
+        const restBeforeReopen = await Promise.all(restReads);
+        const eventsBeforeReopen = [...channelEnds];
+        const snapshotsBeforeReopen = [...snapshots];
+        let completion = "REST sem evento de conclusão observado";
+        if (eventsBeforeReopen.length) completion = "canal: audit_completed";
+        else if (snapshotsBeforeReopen.some(({ status }) => status === "completed")) completion = "canal: snapshot já concluído";
+        else if (restBeforeReopen[0]?.status === "completed" && !snapshotsBeforeReopen.length) {
+          completion = "REST concluído antes do canal";
+        }
+
+        await page.reload();
+        await expect(reportStats(page)).toBeVisible();
+        const reopened = await getAudit(request, id);
+        const findings = await listFindings(request, id);
+        const pages = await listPages(request, id);
+        expect(pages).toHaveLength(1);
+        const scannedPage = await getPage(request, id, pages[0]!.id);
+        const passes = scannedPage.passed_rules?.map(({ rule_id }) => rule_id);
+        const { report: exported, transfer } = await downloadReport(page, id, request, testInfo);
+        await attachObserved(testInfo, {
+          fixture,
+          expected: { rules: CLEAN_RULES, score: CLEAN_SCORE },
+          api: { status: summary.status, score: summary.score, revision: summary.revision, reopened: reopened.score, reopenedRevision: reopened.revision },
+          channel: { completion, snapshots: snapshotsBeforeReopen, events: eventsBeforeReopen, restBeforeReopen },
+          page: { status: scannedPage.status, httpStatus: scannedPage.http_status, passes, findings: findings.length },
+          screen: { path, enteredViaProgress, announcements, first, reopened: await scoreFigure(page).allTextContents() },
+          export: { transfer, audit: exported.audit, pages: exported.pages, findings: exported.findings.length },
+        });
+
+        expect(scannedPage).toMatchObject({ status: "done", http_status: 200 });
+        expect(findings).toHaveLength(CLEAN_RULES.length);
+        expect(passes).toEqual(expect.arrayContaining(["image-alt", "document-title", "html-has-lang"]));
+        expect(summary).toMatchObject({ status: "completed", score: CLEAN_SCORE, pages_scanned: 1, pages_failed: 0 });
+        expect(reopened).toMatchObject({ status: "completed", score: CLEAN_SCORE, revision: summary.revision });
+        expect(announcements).toEqual(enteredViaProgress ? ["Auditoria concluída: 0 problemas em 1 página."] : []);
+        for (const snapshot of restBeforeReopen) {
+          if (snapshot.status === "queued" || snapshot.status === "running") expect(snapshot.score).toBeNull();
+        }
+        if (eventsBeforeReopen.length) {
+          expect(eventsBeforeReopen).toEqual([{ score: CLEAN_SCORE, revision: summary.revision }]);
+        }
+        expect(first.visible).toBe(true);
+        expect(first.text.join(" ")).toContain(`${CLEAN_SCORE} de 100`);
+        await expect(scoreFigure(page).getByText(`${CLEAN_SCORE} de 100`, { exact: true })).toBeVisible();
+        expectExportInterpretation(exported);
+        expect(exported.audit).toEqual(reopened);
+        expect(await getAudit(request, id)).toEqual(reopened);
+        expect(exported.audit).toMatchObject({ id, score: 100, pages_found: 1, pages_scanned: 1, pages_failed: 0, needs_review_count: 0, error: null, top_issues: [] });
+        expect(exported.pages).toHaveLength(1);
+        expect(exported.pages[0]).toMatchObject({
+          id: scannedPage.id, url: fixtureUrl(fixture), status: "done", http_status: 200, error: null,
+          counts_by_severity: { critical: 0, serious: 0, moderate: 0, minor: 0 }, needs_review_count: 0,
+        });
+        const cleanPasses = exported.pages[0]!.passed_rules;
+        expect(cleanPasses?.map(({ display: _display, ...rule }) => rule)).toEqual(scannedPage.passed_rules);
+        expect(cleanPasses?.map(({ rule_id }) => rule_id)).toEqual(expect.arrayContaining(["image-alt", "document-title", "html-has-lang"]));
+        expect(exported.pages[0]!.passed_count).toBe(cleanPasses!.length);
+        expect(exported.findings).toEqual([]);
+        expect(exported.rule_occurrences).toEqual([]);
+        expectPublicFields(exported);
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  test(
     "RF-RA005: resumo com os totais confirmados × para confirmar, o top 5 e o aviso fixo iguais aos da API",
     { annotation: [requirement(TOTALS), requirement(TOP5), requirement(DISCLAIMER)] },
-    async ({ browser }, testInfo) => {
+    async ({ browser, request }, testInfo) => {
       const { id, audit } = report;
+      const catalog = await getAxeMessages(request);
+      const expectedHeadings = audit.top_issues.map((issue, index) => `${index + 1}º: ${reportRuleTitle(issue, catalog)}`);
       await withBrowserPage(browser, async (page) => {
         await page.goto(`/auditorias/${id}`);
         await expect(page.getByRole("heading", { level: 1, name: `Relatório de ${HOST}` })).toBeVisible();
         const table = page.getByRole("table", { name: "Problemas confirmados e para confirmar, por severidade" });
         const rows = await table.getByRole("row").allInnerTexts();
         const top = page.getByRole("region", { name: "Os problemas mais frequentes" }).getByRole("listitem");
+        await expect(top.getByRole("heading", { level: 3 })).toHaveText(expectedHeadings);
         const topShown = await top.evaluateAll((items) =>
           items.map((item) => ({
             heading: item.querySelector("h3")?.textContent?.trim() ?? "",
@@ -151,7 +412,6 @@ test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", 
           const shown = topShown[index]!;
           const pages = `Em ${issue.pages_affected} ${issue.pages_affected === 1 ? "página" : "páginas"}`;
           const occurrences = `${issue.occurrences} ${issue.occurrences === 1 ? "ocorrência" : "ocorrências"}`;
-          expect(shown.heading).toBe(`${index + 1}º: ${issue.help ?? `Regra ${issue.rule_id}`}`);
           expect(shown.text).toContain(screenTexts.severity[issue.severity]);
           expect(shown.text).toContain(`${pages} · ${occurrences}`);
           expect(shown.href).toBe(`/auditorias/${id}/problemas/${issue.sample_finding_id}`);
@@ -305,7 +565,10 @@ test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", 
     { annotation: [requirement(DETAIL_SEVERITY), requirement(DETAIL_ELEMENT)] },
     async ({ browser, request }, testInfo) => {
       const { id, pageId } = report;
-      const findings = await listFindings(request, id, { filters: { page_id: pageId } });
+      const [findings, catalog] = await Promise.all([
+        listFindings(request, id, { filters: { page_id: pageId } }),
+        getAxeMessages(request),
+      ]);
       await withBrowserPage(browser, async (page) => {
         // O primeiro pelo caminho de quem usa: o link do elemento na lista da página.
         await page.goto(`/auditorias/${id}/paginas/${pageId}`);
@@ -316,7 +579,7 @@ test.describe("RF-RA005 a RF-RA007: relatório completo contra o backend real", 
         for (const [index, finding] of findings.entries()) {
           const api = await getFinding(request, id, finding.id);
           if (index > 0) await page.goto(`/auditorias/${id}/problemas/${finding.id}`);
-          await expect(page.getByRole("heading", { level: 1 })).toHaveText(api.help ?? `Regra ${api.rule_id}`);
+          await expect(page.getByRole("heading", { level: 1 })).toHaveText(reportRuleTitle(api, catalog));
           const aside = page.getByRole("complementary", { name: "Detalhes do problema" });
           const definition = (term: string) => aside.locator("dt", { hasText: term }).locator("xpath=following-sibling::dd[1]");
           const shown = {
@@ -354,7 +617,7 @@ const SCREENS: Screen[] = [
     name: "resumo",
     path: ({ id }) => `/auditorias/${id}`,
     h1: () => `Relatório de ${HOST}`,
-    ready: (page) => page.getByText("Problemas confirmados", { exact: true }),
+    ready: (page) => scoreFigure(page).getByText(`${VARIED_SCORE} de 100`, { exact: true }),
   },
   {
     name: "páginas",
@@ -382,6 +645,153 @@ const SCREENS: Screen[] = [
   },
 ];
 
+test(
+  "RF-RA016: download variado com todos os achados públicos, referências e diagnóstico original",
+  { annotation: [requirement(EXPORT_COMPLETE), requirement(EXPORT_LOCALIZED), requirement(EXPORT_VERSION), requirement(EXPORT_PUBLIC)] },
+  async ({ browser, request }, testInfo) => {
+    const { id, pageId, audit } = report;
+    const [listed, scannedPage, axeCatalog, wcagCatalog] = await Promise.all([
+      listFindings(request, id),
+      getPage(request, id, pageId),
+      getAxeMessages(request),
+      getWcagCriteria(request),
+    ]);
+    const details = await Promise.all(listed.map(({ id: findingId }) => getFinding(request, id, findingId)));
+    const originalById = new Map(details.map(({ id, ...detail }) => [id, detail]));
+    await withBrowserPage(browser, async (page) => {
+      await page.goto(`/auditorias/${id}`);
+      await expect(scoreFigure(page).getByText(`${VARIED_SCORE} de 100`, { exact: true })).toBeVisible();
+      const { report: exported, transfer } = await downloadReport(page, id, request, testInfo);
+      await attachObserved(testInfo, {
+        fixture: FIXTURE,
+        transfer,
+        audit: { id, revision: exported.audit.revision, score: exported.audit.score },
+        pages: exported.pages.map(({ id, url, passed_count }) => ({ id, url, passed_count })),
+        findingIds: exported.findings.map(({ id }) => id),
+        occurrenceGroups: exported.rule_occurrences,
+        criteria: exported.criteria.map(({ id, title, emag }) => ({ id, title, emag })),
+      });
+
+      expectExportInterpretation(exported);
+      expect(exported.audit).toEqual(audit);
+      expect(await getAudit(request, id)).toEqual(audit);
+      expect(exported.audit).toMatchObject({
+        score: VARIED_SCORE, pages_found: 1, pages_scanned: 1, pages_failed: 0,
+        totals_by_severity: { critical: 3, serious: 2, moderate: 1, minor: 1 },
+        needs_review_count: 2,
+      });
+      expect(exported.pages).toHaveLength(1);
+      const { passed_rules: passes, ...exportPage } = exported.pages[0]!;
+      const { passed_rules: apiPasses, ...apiPage } = scannedPage;
+      expect(exportPage).toEqual(apiPage);
+      expect(exportPage).toMatchObject({ id: pageId, url: fixtureUrl(FIXTURE), status: "done", http_status: 200, error: null });
+      expect(passes?.map(({ display: _display, ...rule }) => rule)).toEqual(apiPasses);
+      expect(passes?.map(({ rule_id }) => rule_id)).toEqual(expect.arrayContaining(["document-title", "html-has-lang"]));
+      expect(passes?.map(({ rule_id }) => rule_id)).not.toEqual(expect.arrayContaining(["button-name"]));
+      expect(passes?.map(({ rule_id }) => rule_id)).not.toEqual(expect.arrayContaining(["meta-viewport"]));
+
+      const expectedRules = [
+        ...VARIED_RULES.map(({ id, nodes }) => ({ rule: id, review: false, nodes })),
+        { rule: "color-contrast", review: true, nodes: 1 },
+        { rule: "server-side-image-map", review: true, nodes: 1 },
+      ];
+      expect(exported.findings).toHaveLength(9);
+      expect(exported.findings.map(({ id }) => id).sort()).toEqual(listed.map(({ id }) => id).sort());
+      expect(new Set(exported.findings.map(({ id }) => id)).size).toBe(9);
+      expect(exported.rule_occurrences).toHaveLength(expectedRules.length);
+      for (const { rule, review, nodes } of expectedRules) {
+        const group = exported.findings.filter(({ rule_id, needs_review }) => rule_id === rule && needs_review === review);
+        expect(group).toHaveLength(nodes);
+        const [occurrence] = exported.rule_occurrences.filter(({ rule_id, needs_review }) => rule_id === rule && needs_review === review);
+        expect(occurrence).toMatchObject({ page_id: pageId, source: "axe", findings: nodes, occurrences: nodes });
+      }
+
+      const ids = new Set(exported.findings.map(({ id }) => id));
+      for (const issue of exported.audit.top_issues) expect(ids.has(issue.sample_finding_id)).toBe(true);
+      for (const { display: _display, id: findingId, ...finding } of exported.findings) {
+        const { page: _page, audit_id: _audit, occurrences: _occurrences, other_pages: _others, ...original } =
+          originalById.get(findingId)! as Omit<(typeof details)[number], "id"> & Record<string, unknown>;
+        expect(finding).toEqual(original);
+        expect(finding).toMatchObject({ page_id: pageId, source: "axe", confidence: null });
+        if (finding.html_snippet !== null) expect(Buffer.byteLength(finding.html_snippet, "utf8")).toBeLessThanOrEqual(2048);
+      }
+
+      const references = new Set([
+        ...exported.findings.flatMap(({ wcag_criteria }) => wcag_criteria),
+        ...(passes ?? []).flatMap(({ wcag_criteria }) => wcag_criteria),
+      ]);
+      const { data: criteria, ...wcagAttribution } = wcagCatalog;
+      const applicable = criteria.filter(({ id }) => references.has(id));
+      expect(exported.criteria).toEqual(applicable);
+      expect(new Set(exported.criteria.map(({ id }) => id)).size).toBe(applicable.length);
+      expect(exported.catalogs.wcag).toEqual(wcagAttribution);
+      expect(exported.catalogs.axe_messages.content_version).toBe(axeCatalog.content_version);
+      expectPublicFields(exported);
+
+      const image: ExportFinding = exported.findings.find(({ rule_id }) => rule_id === "image-alt")!;
+      const translation = axeCatalog.messages.find(({ rule_id }) => rule_id === "image-alt")!;
+      const nonText = applicable.find(({ id }) => id === "1.1.1")!;
+      expect(image.wcag_criteria).toContain("1.1.1");
+      expect(nonText.title).toBe("Conteúdo Não Textual");
+      expect(nonText.emag.map(({ id }) => id)).toEqual(["3.6", "3.7", "6.1", "6.8"]);
+      expect(image.display).toMatchObject({
+        title: { text: translation.title, lang: null },
+        how_to_fix: { text: translation.how_to_fix, review: false },
+        who_is_affected: { kind: "criteria", items: [{ id: "1.1.1", label: `1.1.1 ${nonText.title}`, text: nonText.who_is_affected }] },
+      });
+      expect(image.message).toContain("Element does not have an alt attribute");
+      expect(image.html_snippet).toContain("<img");
+      await page.goto(`/auditorias/${id}/problemas/${image.id}`);
+      await expect(page.getByRole("heading", { level: 1, name: translation.title })).toBeVisible();
+      await expect(page.getByText(translation.how_to_fix, { exact: true })).toBeVisible();
+      await expect(page.getByText(nonText.who_is_affected, { exact: true })).toBeVisible();
+      await expect(page.locator('[lang="en"]').filter({ hasText: "Element does not have an alt attribute" })).toBeVisible();
+    });
+  },
+);
+
+test(
+  "RF-RA016: relatório interrompido e UUID inexistente recusam exportação sem anexo",
+  { annotation: [requirement(EXPORT_UNAVAILABLE), requirement(EXPORT_MISSING)] },
+  async ({ browser, request }, testInfo) => {
+    const fixture = `sempre-503/${randomUUID()}`;
+    const { id } = await createAudit(request, fixtureUrl(fixture), { clientIp: newClientIp() });
+    const audit = await waitForAuditEnd(request, id);
+    expect(audit).toMatchObject({ status: "failed", pages_scanned: 0, pages_failed: 1, error: { http_status: 503 } });
+    const hitsBefore = await fixtureHits(request, fixture);
+    expect(hitsBefore).toBeGreaterThan(0);
+
+    await withBrowserPage(browser, async (page) => {
+      await page.goto(`/auditorias/${id}`);
+      await expect(page.getByText("A varredura parou", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Auditar de novo" })).toBeVisible();
+      await expect(page.getByRole("button", { name: EXPORT_ACTION, exact: true })).toHaveCount(0);
+    });
+
+    const failed = await request.get(`${env.apiUrl}${exportPath(id)}`);
+    const missing = await request.get(`${env.apiUrl}${exportPath(randomUUID())}`);
+    const failedBody: unknown = await failed.json();
+    const missingBody: unknown = await missing.json();
+    const hitsAfter = await fixtureHits(request, fixture);
+    await attachObserved(testInfo, {
+      fixture, id, audit: audit.status, hitsBefore, hitsAfter,
+      failed: { status: failed.status(), body: failedBody },
+      missing: { status: missing.status(), body: missingBody },
+    });
+    expect(failed.status()).toBe(409);
+    expect(failedBody).toEqual({
+      error: { code: "export_not_ready", message: "O relatório completo só pode ser exportado quando a auditoria termina com resultado. Se ela ainda está em andamento, aguarde a conclusão; se foi interrompida ou cancelada, audite de novo." },
+    });
+    expect(missing.status()).toBe(404);
+    expect(missingBody).toEqual({
+      error: { code: "audit_not_found", message: "Auditoria não encontrada. Confira o endereço do relatório." },
+    });
+    for (const response of [failed, missing]) expect(response.headers()["content-disposition"]).toBeUndefined();
+    expect(hitsAfter).toBe(hitsBefore);
+  },
+);
+
+
 test.describe("RNF-RA001: telas do relatório com dados reais", () => {
   for (const screen of SCREENS) {
     test(
@@ -391,9 +801,12 @@ test.describe("RNF-RA001: telas do relatório com dados reais", () => {
         const { id, pageId } = report;
         // O achado que pede confirmação mostra também o selo de revisão.
         const [review] = await listFindings(request, id, { filters: { page_id: pageId, needs_review: true } });
-        const finding = await getFinding(request, id, review!.id);
+        const [finding, catalog] = await Promise.all([
+          getFinding(request, id, review!.id),
+          getAxeMessages(request),
+        ]);
         const path = screen.path({ id, pageId, findingId: finding.id });
-        const h1Name = screen.h1(finding.help ?? `Regra ${finding.rule_id}`);
+        const h1Name = screen.h1(reportRuleTitle(finding, catalog));
 
         await withBrowserPage(browser, async (page) => {
           const open = async () => {

@@ -64,7 +64,7 @@ export type WcagCriteriaResponse = components["schemas"]["WcagCriteriaResponse"]
  * pedem o catálogo; sem ele, a tela cai no "só o número" do M2.
  */
 export const WCAG_CATALOG: WcagCriteriaResponse = {
-  content_version: "simulado",
+  content_version: "000000000002",
   sources: {
     wcag: {
       name: "WCAG 2.2, Tradução Autorizada para o português do Brasil (W3C, 27/03/2025)",
@@ -162,11 +162,34 @@ export function fulfillWcagCriteria(route: Route) {
   return route.fulfill({ json: WCAG_CATALOG });
 }
 
-/** Responde `GET /api/audits/:id` e `/pages` com o estado atual (mutável pelo teste). */
-export async function mockAuditApi(page: Page, state: { revision: number; progress: Progress }) {
+export const AXE_MESSAGES_PATH = "/api/axe/messages";
+
+// Os specs que não exercitam a localização usam um catálogo válido sem traduções.
+const EMPTY_AXE_MESSAGES: components["schemas"]["AxeMessagesResponse"] = {
+  content_version: "000000000005",
+  messages: [],
+};
+
+export function fulfillAxeMessages(route: Route) {
+  return route.fulfill({ json: EMPTY_AXE_MESSAGES });
+}
+
+export async function mockReportCatalogs(page: Page) {
   await page.route(`**${WCAG_CRITERIA_PATH}`, fulfillWcagCriteria);
+  await page.route(`**${AXE_MESSAGES_PATH}`, fulfillAxeMessages);
+}
+
+interface AuditMockState {
+  revision: number;
+  progress: Progress;
+  score?: number | null;
+}
+
+/** Responde `GET /api/audits/:id` e `/pages` com o estado atual (mutável pelo teste). */
+export async function mockAuditApi(page: Page, state: AuditMockState) {
+  await mockReportCatalogs(page);
   await page.route(`**/api/audits/${AUDIT_ID}`, (route) =>
-    route.fulfill({ json: summary(state.revision, state.progress) }),
+    route.fulfill({ json: { ...summary(state.revision, state.progress), score: state.score ?? null } }),
   );
   await page.route(`**/api/audits/${AUDIT_ID}/pages`, (route) => route.fulfill({ json: { data: [] } }));
 }
@@ -182,7 +205,7 @@ export class PhoenixMock {
   /** Enquanto `false`, o join fica sem resposta (canal "conectando"). */
   answerJoins = true;
 
-  constructor(readonly state: { revision: number; progress: Progress }) {}
+  constructor(readonly state: AuditMockState) {}
 
   async install(page: Page) {
     await page.routeWebSocket(/\/socket\/websocket/, (ws) => {

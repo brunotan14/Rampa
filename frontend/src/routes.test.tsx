@@ -1,7 +1,7 @@
 import { act, screen } from "@testing-library/react";
 import { stubApi } from "../test/api";
 import { FakeSocket } from "../test/fakeSocket";
-import { WCAG_CRITERIA_PATH, auditSummary, wcagCatalog } from "../test/fixtures";
+import { AXE_MESSAGES_PATH, WCAG_CRITERIA_PATH, auditSummary, axeMessages, wcagCatalog } from "../test/fixtures";
 import { axeViolations, renderRoute } from "../test/render";
 
 const AUDIT = "3f2b8c1e-7a4d-4e5f-9b0c-1d2e3f4a5b6c";
@@ -30,11 +30,15 @@ describe("rotas", () => {
         [`/api/audits/${AUDIT}`]: auditSummary({ status: "completed" }),
         [`/api/audits/${AUDIT}/pages`]: { data: [] },
         [WCAG_CRITERIA_PATH]: wcagCatalog(),
+        [AXE_MESSAGES_PATH]: axeMessages(),
       });
       // Socket falso: o de verdade tentaria reconectar depois do fim do teste.
       const { client } = renderRoute(path, { socket: new FakeSocket() });
       await vi.waitFor(() => expect(client.getQueryData(["wcag-criteria"])).toBeDefined());
       expect(api.calls(WCAG_CRITERIA_PATH)).toHaveLength(1);
+      // RF-RA007 (feature 003): as mensagens do axe em português também, uma vez.
+      await vi.waitFor(() => expect(client.getQueryData(["axe-messages"])).toBeDefined());
+      expect(api.calls(AXE_MESSAGES_PATH)).toHaveLength(1);
       vi.unstubAllGlobals();
     },
   );
@@ -44,6 +48,7 @@ describe("rotas", () => {
     renderRoute(path, { socket: new FakeSocket() });
     await act(async () => {});
     expect(api.calls(WCAG_CRITERIA_PATH)).toHaveLength(0);
+    expect(api.calls(AXE_MESSAGES_PATH)).toHaveLength(0);
     vi.unstubAllGlobals();
   });
 });

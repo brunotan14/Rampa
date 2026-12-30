@@ -2,9 +2,10 @@
 # (React) em `priv/static`: o app serve a interface, a API e o canal na mesma origem.
 #
 # Contexto de build: a RAIZ do repositório, porque o backend embute
-# `shared/scanner-contract.schema.json` (`Rampa.Scanner.Contract`) e `shared/wcag/`
-# (`Rampa.Wcag`) na compilação, e a imagem leva o build de `frontend/` e o
-# `infra/docker-compose.prod.yml` (lido pelo `infra/deploy.sh`):
+# `shared/scanner-contract.schema.json` (`Rampa.Scanner.Contract`), `shared/wcag/`
+# (`Rampa.Wcag`), `shared/axe/` (`Rampa.AxeMessages`) e `shared/export/`
+# (`Rampa.Audits.ExportSchema`) na compilação, e a imagem leva o build
+# de `frontend/` e o `infra/docker-compose.prod.yml` (lido pelo `infra/deploy.sh`):
 #
 #   docker build -f backend/Dockerfile .                          # MIX_ENV=prod (deploy)
 #   docker build -f backend/Dockerfile --build-arg MIX_ENV=e2e .  # Compose de teste
@@ -58,10 +59,14 @@ COPY backend/config/config.exs backend/config/${MIX_ENV}.exs config/
 RUN mix deps.compile
 
 # `shared/` ao lado de `backend/`, como no repositório: o contrato do scanner
-# (`Rampa.Scanner.Contract`) e o conteúdo dos critérios WCAG (`Rampa.Wcag`), embutidos na
+# (`Rampa.Scanner.Contract`), o conteúdo dos critérios WCAG (`Rampa.Wcag`), as mensagens do
+# axe em português (`Rampa.AxeMessages`) e o JSON Schema do relatório exportado
+# (`Rampa.Audits.ExportSchema`, servido em `GET /api/exports/schemas/1.json`), embutidos na
 # compilação.
 COPY shared/scanner-contract.schema.json /app/shared/
 COPY shared/wcag/ /app/shared/wcag/
+COPY shared/axe/ /app/shared/axe/
+COPY shared/export/ /app/shared/export/
 COPY backend/priv priv
 COPY --from=frontend /build/frontend/dist priv/static
 COPY backend/lib lib
@@ -82,9 +87,10 @@ WORKDIR /app
 # A release escreve o `sys.config` gerado do `runtime.exs` em `tmp/` na subida: só esse
 # diretório pertence ao usuário do app; o resto fica só para leitura.
 COPY --from=build /app/backend/_build/${MIX_ENV}/rel/rampa ./
-# `crops/` é o ponto de montagem do volume de recortes de tela (`infra/docker-compose.prod.yml`):
-# criado aqui com o dono certo, o volume novo herda a permissão.
-RUN mkdir -p tmp crops && chown nobody:nogroup tmp crops
+# `crops/` e `exports/` são pontos de montagem de volumes (`infra/docker-compose.prod.yml`):
+# criados aqui com o dono certo, o volume novo herda a permissão. `exports/` guarda os arquivos
+# efêmeros da exportação em JSON (RF-RA016, `Rampa.Audits.Export`): só o usuário do app lê.
+RUN mkdir -p tmp crops exports && chown nobody:nogroup tmp crops exports && chmod 0700 exports
 ENV RELEASE_TMP=/app/tmp ERL_CRASH_DUMP=/app/tmp/erl_crash.dump
 
 # O Compose de produção viaja com a imagem: `infra/deploy.sh` o extrai daqui (`docker cp`),

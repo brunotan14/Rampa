@@ -5,9 +5,13 @@
 // relatório pelo botão "Ver relatório". Auditoria com falha fica na tela de progresso parada, com
 // o motivo da API (RF-RA029: a mensagem por status HTTP vem pronta do backend) e "Auditar de novo".
 //
-// Leitor de tela: a única região viva é a `LiveRegion` desta tela, montada vazia desde o
-// primeiro quadro (inclusive carregando) e fora das trocas de estado: fala os marcos de 25%
-// do `ScanProgress` e a conclusão. Contadores, etapas, feed e a linha de conexão não falam.
+// Leitor de tela: a região viva da tela é a `LiveRegion`, montada vazia desde o primeiro
+// quadro (inclusive carregando) e fora das trocas de estado: fala os marcos de 25% do
+// `ScanProgress` e a conclusão, uma vez. Contadores, etapas, feed e a linha de conexão não falam.
+// Exceção: no relatório pronto, o "Exportar JSON" (RF-RA016) tem região de status própria, porque
+// o texto desta dá prioridade ao anúncio do canal, que guarda a conclusão; nela os avisos da
+// exportação ficariam escondidos ou repetiriam a conclusão. Exportar não muda esta região, e o
+// botão aparecer não anuncia nada (ver `LiveRegion.tsx` e os testes desta tela).
 //
 // Auditorias recentes (RF-RA018): esta é a única tela que grava na lista do navegador. As
 // subpáginas (`/paginas`, `/problemas`) não gravam.

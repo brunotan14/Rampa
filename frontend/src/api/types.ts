@@ -26,6 +26,9 @@ export type WcagCriteriaResponse = Schemas["WcagCriteriaResponse"];
 export type WcagCriterion = Schemas["WcagCriterion"];
 export type WcagLevel = WcagCriterion["level"];
 export type WcagSource = Schemas["WcagSource"];
+/** Títulos e orientações das regras do axe em português (`GET /api/axe/messages`). */
+export type AxeMessagesResponse = Schemas["AxeMessagesResponse"];
+export type AxeMessage = Schemas["AxeMessage"];
 
 /** Severidade com os nomes do axe, como a API manda. Na interface, ver `src/severity.ts`. */
 export type ApiSeverity = Finding["severity"];
@@ -39,8 +42,11 @@ export type FindingsFilters = Omit<NonNullable<operations["listFindings"]["param
 type ErrorBodies = Extract<Schemas[keyof Schemas], { error: { code: string; message: string } }>;
 export type ApiErrorCode = ErrorBodies["error"]["code"] | JoinError["error"]["code"];
 
-/** Erros que nascem no próprio cliente, sem resposta da API. */
-export type ClientErrorCode = "network_error" | "unexpected_response";
+/**
+ * Erros que nascem no próprio cliente, sem resposta da API. `export_incomplete`: o corpo da
+ * exportação (RF-RA016) chegou com tamanho diferente do `Content-Length` ou foi interrompido.
+ */
+export type ClientErrorCode = "network_error" | "unexpected_response" | "export_incomplete";
 
 export type KnownErrorCode = ApiErrorCode | ClientErrorCode;
 

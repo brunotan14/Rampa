@@ -102,8 +102,90 @@ defmodule Rampa.Audits.ReportTest do
                severity: :serious,
                pages_affected: 1,
                occurrences: 2,
-               sample_finding_id: grave.id
+               sample_finding_id: grave.id,
+               source: :axe
              }
+    end
+
+    # RF-RA007 (`specs/003-mensagens-axe-ptbr`, CA3.2): a regra do top 5 junta as origens com o
+    # mesmo `rule_id`; `source` é a do achado de exemplo, o mesmo de `sample_finding_id` e do
+    # `help`, para o cliente só traduzir pelo catálogo do axe quando a amostra é do axe.
+    test "CA3.2: source é a origem da amostra, axe ou não, com o mesmo rule_id" do
+      audit = audit_fixture()
+
+      [p1, p2] =
+        for i <- 1..2,
+            do: page_fixture(%{audit: audit, url: "https://exemplo.com/#{i}", status: :done})
+
+      # `image-alt`: axe sério, heurística crítica confirmada (a amostra) e IA a revisar
+      # (fora do top 5, por mais grave que seja).
+      finding_fixture(p1, %{rule_id: "image-alt", severity: :serious, raw: axe_raw(1)})
+
+      heuristic =
+        finding_fixture(p2, %{
+          rule_id: "image-alt",
+          source: :heuristic,
+          severity: :critical,
+          raw: nil,
+          wcag_criteria: ["1.1.1"]
+        })
+
+      finding_fixture(p1, %{rule_id: "image-alt", source: :ai, needs_review: true, raw: nil})
+
+      # `link-name`: só axe.
+      axe = finding_fixture(p1, %{rule_id: "link-name", severity: :serious, raw: axe_raw(1)})
+
+      # `color-contrast`: axe e IA confirmados com a mesma severidade; o primeiro gravado (a
+      # IA) é a amostra.
+      ai =
+        finding_fixture(p1, %{
+          rule_id: "color-contrast",
+          source: :ai,
+          severity: :moderate,
+          raw: nil,
+          inserted_at: @base
+        })
+
+      finding_fixture(p1, %{
+        rule_id: "color-contrast",
+        severity: :moderate,
+        raw: axe_raw(1),
+        inserted_at: DateTime.add(@base, 1)
+      })
+
+      assert {:ok, %{top_issues: top}} = Audits.get_audit_summary(audit.id)
+      by_rule = Map.new(top, &{&1.rule_id, &1})
+
+      assert %{source: :heuristic, sample_finding_id: id, help: nil, pages_affected: 2} =
+               by_rule["image-alt"]
+
+      assert id == heuristic.id
+
+      assert %{source: :axe, sample_finding_id: axe_id, help: "Ajuda do axe"} =
+               by_rule["link-name"]
+
+      assert axe_id == axe.id
+      assert %{source: :ai, sample_finding_id: ai_id} = by_rule["color-contrast"]
+      assert ai_id == ai.id
+
+      # Consistência: em todo item, a origem é a do achado de `sample_finding_id`.
+      for issue <- top do
+        assert Repo.get!(Rampa.Audits.Finding, issue.sample_finding_id).source == issue.source
+      end
+    end
+
+    test "CA3.2: source da amostra do axe numa auditoria real (fixture img-sem-alt)" do
+      stub_dns()
+      {:ok, audit} = Audits.create_audit("https://exemplo.com/", %{ip_hash: "h"})
+      [page] = Repo.all(from p in Page, where: p.audit_id == ^audit.id)
+
+      {:ok, _task} = Audits.start_task(page.id, :scan, 1)
+      {:ok, _page} = Audits.record_scan_result(page, scanner_response("img-sem-alt"))
+
+      assert {:ok, %{top_issues: [%{rule_id: "image-alt", source: :axe} = issue]}} =
+               Audits.get_audit_summary(audit.id)
+
+      assert Repo.get!(Rampa.Audits.Finding, issue.sample_finding_id).source == :axe
     end
 
     # Uma instrução só (no `READ COMMITTED`, um instante só): o resumo lido entre duas

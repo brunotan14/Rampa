@@ -38,6 +38,9 @@ describe("HomePage", () => {
     expect(example).toHaveTextContent("Exemplo com dados fictícios.");
     expect(example).toHaveTextContent("Indicador de problemas encontrados automaticamente");
     expect(example).toHaveTextContent("72 de 100");
+    // PRD §10.6: é um indicador, nunca uma "nota".
+    expect(example).toHaveTextContent("Para quem decide: um indicador, o que ele significa e o que fazer primeiro.");
+    expect(example).not.toHaveTextContent(/\bnota\b/i);
     expect(screen.getByRole("heading", { level: 3, name: "47 problemas em 56 páginas" })).toBeInTheDocument();
     expect(await axeViolations(container)).toEqual([]);
   });

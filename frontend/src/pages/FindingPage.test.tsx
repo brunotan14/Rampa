@@ -1,7 +1,11 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { apiError, stubApi, type Handler } from "../../test/api";
 import {
   AUDIT_ID,
+  AXE_COLOR_CONTRAST,
+  AXE_IMAGE_ALT,
+  AXE_MESSAGES_PATH,
+  axeMessages,
   EMAG_URL,
   FINDING_ID,
   PAGE_ID,
@@ -18,10 +22,14 @@ import { CATALOG_WAIT_MS } from "./FindingPage";
 const PATH = `/auditorias/${AUDIT_ID}/problemas/${FINDING_ID}`;
 const OTHER = "99999999-0000-4000-8000-000000000009";
 
-/** Sem `catalog`, o caminho do catálogo não responde (falha de rede): a tela fica como no M2. */
-function stub(detail: FindingDetail | (() => Response), catalog?: Handler) {
+/**
+ * Sem `catalog` ou `messages`, o caminho do catálogo não responde (falha de rede): a tela fica
+ * como no M2, com os textos originais do axe.
+ */
+function stub(detail: FindingDetail | (() => Response), catalog?: Handler, messages?: Handler) {
   return stubApi({
     ...(catalog === undefined ? {} : { [WCAG_CRITERIA_PATH]: catalog }),
+    ...(messages === undefined ? {} : { [AXE_MESSAGES_PATH]: messages }),
     [`/api/audits/${AUDIT_ID}`]: auditSummary({ status: "completed" }),
     [`/api/audits/${AUDIT_ID}/findings/${FINDING_ID}`]: detail,
     [`/api/audits/${AUDIT_ID}/pages`]: {
@@ -379,5 +387,424 @@ describe("FR-017: o corpo do detalhe não muda de lugar depois de montado", () =
     expect(headings()).toEqual(before);
     expect(screen.queryByRole("region", { name: "Critérios relacionados" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Quem é afetado" })).not.toBeInTheDocument();
+  });
+});
+
+// --- Mensagens do axe em português (RF-RA007, feature 003) ---------------------------------
+
+const fix = () => screen.getByRole("region", { name: "Como corrigir" });
+const REVIEW_LEAD = "Verifique o elemento e, se confirmar o problema, siga esta orientação:";
+const DIAGNOSIS = "Fix any of the following:\n  Element does not have an alt attribute";
+const DOCS = /^Regra image-alt na documentação do axe-core \(em inglês\) \(abre em nova aba\)$/;
+const jsonText = (body: string, status = 200) => new Response(body, { status, headers: { "Content-Type": "application/json" } });
+
+/** Abre o detalhe com as mensagens do axe (e o catálogo WCAG, se pedido) e espera o corpo. */
+async function openMessages(overrides: Partial<FindingDetail>, messages: Handler = axeMessages(), catalog?: Handler) {
+  const api = stub(findingDetail(overrides), catalog, messages);
+  const view = renderRoute(PATH);
+  await screen.findByRole("heading", { level: 2, name: "Código encontrado" }, { timeout: CATALOG_WAIT_MS + 1500 });
+  return { ...view, api };
+}
+
+/** Diagnóstico original do axe em "Como corrigir", com o idioma marcado. */
+function diagnosis() {
+  const node = fix().querySelector(".rp-axe-message [lang]");
+  return { text: node?.textContent ?? null, lang: node?.getAttribute("lang") ?? null };
+}
+
+describe("Mensagens do axe em português no detalhe (RF-RA007, feature 003)", () => {
+  it("CA1.1, FR-001, FR-005: título e orientação em PT-BR, link de documentação, severidade, origem e critérios preservados", async () => {
+    const { container } = await openMessages({}, axeMessages(), wcagCatalog());
+    const h1 = screen.getByRole("heading", { level: 1, name: AXE_IMAGE_ALT.title });
+    expect(h1).not.toHaveAttribute("lang");
+    expect(document.title).toBe("Texto alternativo das imagens – Rampa");
+
+    const guidance = within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix);
+    expect(guidance.tagName).toBe("P");
+    expect(guidance.closest("[lang]")).toBeNull();
+    // Texto do catálogo sai como texto: o "<img>" da orientação não vira elemento.
+    expect(fix().querySelector("img")).toBeNull();
+    expect(within(fix()).queryByText(REVIEW_LEAD)).not.toBeInTheDocument();
+    const docs = within(fix()).getByRole("link", { name: DOCS });
+    expect(docs).toHaveAttribute("href", "https://dequeuniversity.com/rules/axe/4.11/image-alt");
+    expect(docs).toHaveAttribute("target", "_blank");
+
+    // FR-005: severidade, origem, regra e critérios continuam como antes.
+    expect(aside()).toHaveTextContent("Crítico");
+    expect(aside()).toHaveTextContent("Automática (axe-core 4.11.0, regra image-alt)");
+    expect(asideCriteria()).toHaveTextContent("1.1.1 Conteúdo Não Textual");
+    expect(criteriaRegion()).toBeInTheDocument();
+    expect(fix().textContent).not.toMatch(/conforme|conformidade|é acessível/i);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA1.2, FR-003: o diagnóstico original da ocorrência continua visível, em inglês marcado, depois da orientação", async () => {
+    await openMessages({ message: "Fix any of the following:\n  Element has <b>no</b> alt attribute" });
+    expect(within(fix()).getByText("O que o axe-core diz, em inglês:")).toBeVisible();
+    const original = fix().querySelector(".rp-axe-message [lang]")!;
+    expect(original).toHaveAttribute("lang", "en");
+    // Mensagem original sai como texto, nunca como HTML.
+    expect(original.textContent).toBe("Fix any of the following:\n  Element has <b>no</b> alt attribute");
+    expect(original.querySelector("b")).toBeNull();
+    const guidance = within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix);
+    expect(guidance.compareDocumentPosition(original) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("CA1.3, FR-004: relatório gravado antes (axe 4.11, sem nada novo) tem o mesmo título e orientação de um novo, só com GETs", async () => {
+    const seen: { title: string; guidance: string | null; diagnosis: string | null }[] = [];
+    for (const overrides of [
+      {},
+      {
+        axe_version: "4.14.0",
+        inserted_at: "2026-11-30T12:00:00Z",
+        help_url: "https://dequeuniversity.com/rules/axe/4.14/image-alt",
+        message: "Fix any of the following:\n  Element has no title attribute",
+      },
+    ] satisfies Partial<FindingDetail>[]) {
+      const { api, unmount } = await openMessages(overrides);
+      seen.push({
+        title: screen.getByRole("heading", { level: 1 }).textContent ?? "",
+        guidance: within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix).textContent,
+        diagnosis: diagnosis().text,
+      });
+      // Nenhuma auditoria nova: só leituras.
+      expect(api.fetchMock.mock.calls.map(([, init]) => init?.method ?? "GET").every((m) => m === "GET")).toBe(true);
+      expect(api.calls("/api/audits")).toHaveLength(0);
+      unmount();
+      vi.unstubAllGlobals();
+    }
+    const [legacy, current] = seen;
+    expect(legacy!.title).toBe(AXE_IMAGE_ALT.title);
+    expect(current!.title).toBe(legacy!.title);
+    expect(current!.guidance).toBe(legacy!.guidance);
+    expect(legacy!.diagnosis).toBe(DIAGNOSIS);
+    expect(current!.diagnosis).not.toBe(legacy!.diagnosis);
+  });
+
+  it("CA1.4: achado que o axe não decidiu: orientação enquadrada como verificação e o aviso de revisão visível", async () => {
+    const { container } = await openMessages({
+      rule_id: "color-contrast",
+      help: "Elements must meet minimum color contrast ratio thresholds",
+      needs_review: true,
+      severity: "serious",
+      wcag_criteria: ["1.4.3"],
+      message: "Element has insufficient color contrast",
+      help_url: null,
+    });
+    expect(screen.getByRole("heading", { level: 1, name: AXE_COLOR_CONTRAST.title })).not.toHaveAttribute("lang");
+    expect(screen.getByText("O axe não conseguiu decidir: confirme manualmente")).toBeVisible();
+    const paragraphs = [...fix().querySelectorAll("p")].map((p) => p.textContent);
+    expect(paragraphs.slice(0, 2)).toEqual([REVIEW_LEAD, AXE_COLOR_CONTRAST.how_to_fix]);
+    expect(diagnosis()).toEqual({ text: "Element has insufficient color contrast", lang: "en" });
+    // Sem `help_url`, sem link de documentação (e sem link quebrado).
+    expect(within(fix()).queryByRole("link")).not.toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("orientação própria do achado do axe tem precedência sobre a do catálogo, também quando pede revisão", async () => {
+    await openMessages({ how_to_fix: "Descreva o mapa dos postos no alt.", needs_review: true });
+    expect(within(fix()).getByText("Descreva o mapa dos postos no alt.")).toBeInTheDocument();
+    expect(within(fix()).queryByText(AXE_IMAGE_ALT.how_to_fix)).not.toBeInTheDocument();
+    expect(within(fix()).getByText(REVIEW_LEAD)).toBeInTheDocument();
+    // O título continua o do catálogo.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(AXE_IMAGE_ALT.title);
+  });
+
+  it("sem link de documentação (help_url null): orientação e diagnóstico, sem link na seção", async () => {
+    await openMessages({ help_url: null });
+    expect(within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix)).toBeInTheDocument();
+    expect(diagnosis()).toEqual({ text: DIAGNOSIS, lang: "en" });
+    expect(within(fix()).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("CA3.2: heurística com o mesmo rule_id do catálogo mantém título (em português, sem lang=\"en\") e orientação próprios", async () => {
+    const { container } = await openMessages({
+      source: "heuristic",
+      help: "Texto alternativo genérico",
+      how_to_fix: "Descreva a função da imagem neste contexto.",
+      needs_review: true,
+      confidence: 0.7,
+      message: null,
+      axe_version: null,
+      help_url: null,
+    });
+    const h1 = screen.getByRole("heading", { level: 1, name: "Texto alternativo genérico" });
+    expect(h1).not.toHaveAttribute("lang");
+    expect(within(fix()).getByText("Descreva a função da imagem neste contexto.")).toBeInTheDocument();
+    expect(fix()).not.toHaveTextContent(AXE_IMAGE_ALT.how_to_fix);
+    expect(within(fix()).queryByText(REVIEW_LEAD)).not.toBeInTheDocument();
+    expect(screen.getByText("Avaliado por IA, confirme manualmente")).toBeInTheDocument();
+    expect(aside()).toHaveTextContent("Heurística do Rampa");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA3.2: achado da IA sem orientação própria e com rule_id do catálogo não recebe a orientação do axe", async () => {
+    await openMessages({ source: "ai", help: null, how_to_fix: null, needs_review: true, confidence: 0.86, message: null, help_url: null });
+    expect(screen.getByRole("heading", { level: 1, name: "Regra image-alt" })).not.toHaveAttribute("lang");
+    expect(fix()).not.toHaveTextContent(AXE_IMAGE_ALT.how_to_fix);
+  });
+});
+
+const LIVE = "[aria-live], [role=status], [role=alert], [role=log]";
+
+/**
+ * Abre o detalhe com o catálogo WCAG disponível e as mensagens do axe retidas até `release()`,
+ * e espera o corpo montar sem elas (depois de `CATALOG_WAIT_MS`). `answered()` diz se a resposta
+ * das mensagens já saiu.
+ */
+async function openLate(overrides: Partial<FindingDetail>, outcome: () => Response | Promise<Response>) {
+  let release: () => void = () => {};
+  let answered = false;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  stub(findingDetail(overrides), wcagCatalog(), async () => {
+    await gate;
+    try {
+      return await outcome();
+    } finally {
+      answered = true;
+    }
+  });
+  const view = renderRoute(PATH);
+  await screen.findByRole("heading", { level: 2, name: "Código encontrado" }, { timeout: CATALOG_WAIT_MS + 1500 });
+  expect(criteriaRegion()).toBeInTheDocument();
+  return { ...view, release, answered: () => answered };
+}
+
+/**
+ * Fotografa o corpo antes da chegada das mensagens: os nós de "Como corrigir", a seção de
+ * critérios (nó e conteúdo) e as regiões live, para conferir depois que nada foi remontado.
+ */
+function snapshotBody() {
+  const section = fix();
+  const children = [...section.children];
+  const criteria = criteriaRegion();
+  const criteriaHtml = criteria.innerHTML;
+  const lateral = asideCriteria()!.textContent;
+  const live = [...document.querySelectorAll(LIVE)];
+  return {
+    expectSameNodes() {
+      expect(fix()).toBe(section);
+      // Cada nó que já estava continua na seção, na mesma ordem relativa.
+      const now = [...section.children];
+      expect(children.every((node) => node.isConnected && node.parentElement === section)).toBe(true);
+      expect(now.filter((node) => children.includes(node))).toEqual(children);
+      expect(now[0]).toBe(children[0]);
+    },
+    expectSameCriteria() {
+      expect(criteriaRegion()).toBe(criteria);
+      expect(criteria.innerHTML).toBe(criteriaHtml);
+      expect(asideCriteria()!.textContent).toBe(lateral);
+    },
+    expectNoNewLiveRegion() {
+      expect([...document.querySelectorAll(LIVE)]).toEqual(live);
+    },
+  };
+}
+
+describe("Mensagens do axe indisponíveis no detalhe: textos originais (RF-RA007, CA3.1, FR-004)", () => {
+  it("regra fora do catálogo: título original em inglês marcado, sem orientação inventada, diagnóstico preservado", async () => {
+    const { container } = await openMessages({
+      rule_id: "document-title",
+      help: "Documents must have <title> element to aid in navigation",
+      message: "Document does not have a non-empty <title> element",
+    });
+    const h1 = screen.getByRole("heading", { level: 1, name: "Documents must have <title> element to aid in navigation" });
+    expect(h1).toHaveAttribute("lang", "en");
+    expect([...fix().querySelectorAll("p")].map((p) => p.textContent)).not.toContain(REVIEW_LEAD);
+    expect(diagnosis()).toEqual({ text: "Document does not have a non-empty <title> element", lang: "en" });
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("dado legado sem título nem diagnóstico, regra desconhecida: 'Regra <id>' em português e a seção com o que houver", async () => {
+    await openMessages({ rule_id: "regra-local-sem-titulo", help: null, message: null, help_url: null });
+    expect(screen.getByRole("heading", { level: 1, name: "Regra regra-local-sem-titulo" })).not.toHaveAttribute("lang");
+    expect(fix().querySelector("[lang]")).toBeNull();
+    expect(within(fix()).queryByText(/axe-core diz/)).not.toBeInTheDocument();
+  });
+
+  it("dado legado sem título nem diagnóstico, regra conhecida: a tradução aparece", async () => {
+    await openMessages({ help: null, message: null });
+    expect(screen.getByRole("heading", { level: 1, name: AXE_IMAGE_ALT.title })).not.toHaveAttribute("lang");
+    expect(within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix)).toBeInTheDocument();
+    expect(within(fix()).queryByText(/axe-core diz/)).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Handler]>([
+    ["404", () => new Response("Not Found", { status: 404 })],
+    ["500", () => apiError(500, "internal_error", "Erro interno do catálogo.")],
+    ["falha de rede", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["200 com JSON ilegível", () => jsonText("{")],
+    ["200 fora do contrato (sem messages)", { content_version: "5c124158d2b5", data: [] }],
+    ["200 fora do contrato (título vazio)", axeMessages([{ ...AXE_IMAGE_ALT, title: "" }])],
+    ["200 fora do contrato (título acima de 80)", axeMessages([{ ...AXE_IMAGE_ALT, title: "x".repeat(81) }])],
+    ["200 fora do contrato (rule_id inválido)", axeMessages([{ ...AXE_IMAGE_ALT, rule_id: "Image_Alt" }, AXE_COLOR_CONTRAST])],
+  ])("catálogo com %s: textos originais em inglês, sem mensagem de erro", async (_case, messages) => {
+    const { container } = await openMessages({}, messages);
+    expect(screen.getByRole("heading", { level: 1, name: "Images must have alternative text" })).toHaveAttribute("lang", "en");
+    expect(fix()).not.toHaveTextContent(AXE_IMAGE_ALT.how_to_fix);
+    expect(diagnosis()).toEqual({ text: DIAGNOSIS, lang: "en" });
+    expect(within(fix()).getByRole("link", { name: DOCS })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Erro interno do catálogo|Texto alternativo das imagens/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("catálogo que chega logo (dentro da espera): o corpo já monta traduzido, no mesmo h1 do 'carregando'", async () => {
+    stub(findingDetail(), undefined, () => new Promise<Response>((resolve) => setTimeout(() => resolve(jsonText(JSON.stringify(axeMessages()))), 300)));
+    renderRoute(PATH);
+    const loadingH1 = await screen.findByRole("heading", { level: 1, name: "Carregando o problema" });
+    await screen.findByRole("heading", { level: 2, name: "Código encontrado" }, { timeout: 2000 });
+    expect(screen.getByRole("heading", { level: 1 })).toBe(loadingH1);
+    expect(loadingH1).toHaveTextContent(AXE_IMAGE_ALT.title);
+    expect(within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix)).toBeInTheDocument();
+  });
+
+  it.each<[string, () => HTMLElement]>([
+    ["link de documentação", () => within(fix()).getByRole("link", { name: DOCS })],
+    ["h1", () => screen.getByRole("heading", { level: 1 })],
+    ["link da página na lateral", () => within(aside()).getByRole("link", { name: "Início" })],
+  ])(
+    `CA1.1, CA1.3, SC-003: mensagens que chegam depois de ${CATALOG_WAIT_MS} ms: título no mesmo h1 e orientação dentro de "Como corrigir", com o foco no mesmo nó (%s)`,
+    async (_case, target) => {
+      const late = await openLate({}, () => jsonResponse(axeMessages()));
+      const h1 = screen.getByRole("heading", { level: 1, name: "Images must have alternative text" });
+      expect(h1).toHaveAttribute("lang", "en");
+      expect(fix()).not.toHaveTextContent(AXE_IMAGE_ALT.how_to_fix);
+      const focused = target();
+      act(() => focused.focus());
+      expect(document.activeElement).toBe(focused);
+      const snapshot = snapshotBody();
+
+      late.release();
+      await vi.waitFor(() => expect(within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix)).toBeInTheDocument());
+      // Título traduzido no mesmo h1 e no <title>.
+      expect(screen.getByRole("heading", { level: 1 })).toBe(h1);
+      expect(h1).toHaveTextContent(AXE_IMAGE_ALT.title);
+      expect(h1).not.toHaveAttribute("lang");
+      expect(document.title).toBe("Texto alternativo das imagens – Rampa");
+      // Foco: o mesmo objeto, ainda no documento.
+      expect(document.activeElement).toBe(focused);
+      expect(focused.isConnected).toBe(true);
+      // A orientação entra na seção já montada, depois do h2 e antes do diagnóstico e do link.
+      snapshot.expectSameNodes();
+      const paragraphs = [...fix().querySelectorAll("p")].map((p) => p.textContent);
+      expect(paragraphs[0]).toBe(AXE_IMAGE_ALT.how_to_fix);
+      expect(paragraphs).not.toContain(REVIEW_LEAD);
+      const guidance = within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix);
+      expect(guidance.closest("[lang]")).toBeNull();
+      expect(diagnosis()).toEqual({ text: DIAGNOSIS, lang: "en" });
+      expect(within(fix()).getByRole("link", { name: DOCS })).toHaveAttribute("href", "https://dequeuniversity.com/rules/axe/4.11/image-alt");
+      // FR-017 da 002: a seção de critérios é o mesmo nó, com o mesmo conteúdo.
+      snapshot.expectSameCriteria();
+      // Nenhum anúncio automático: nenhuma região live nova, e a orientação fora de qualquer uma.
+      snapshot.expectNoNewLiveRegion();
+      expect(guidance.closest(LIVE)).toBeNull();
+      expect(await axeViolations(late.container)).toEqual([]);
+    },
+  );
+
+  it("FR-017 da 002 com mensagens tardias: critérios e mensagens chegam juntos depois da espera; a orientação entra, a seção de critérios não", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    stub(
+      findingDetail(),
+      async () => {
+        await gate;
+        return jsonResponse(wcagCatalog());
+      },
+      async () => {
+        await gate;
+        return jsonResponse(axeMessages());
+      },
+    );
+    renderRoute(PATH);
+    await screen.findByRole("heading", { level: 2, name: "Código encontrado" }, { timeout: CATALOG_WAIT_MS + 1500 });
+    const section = fix();
+    const docs = within(section).getByRole("link", { name: DOCS });
+    act(() => docs.focus());
+    const headings = () => screen.getAllByRole("heading").map((h) => h.textContent);
+    const before = headings();
+    expect(asideCriteria()).toHaveTextContent("WCAG 1.1.1");
+
+    release();
+    await vi.waitFor(() => expect(within(fix()).getByText(AXE_IMAGE_ALT.how_to_fix)).toBeInTheDocument());
+    await vi.waitFor(() => expect(asideCriteria()).toHaveTextContent("1.1.1 Conteúdo Não Textual"));
+    expect(fix()).toBe(section);
+    expect(document.activeElement).toBe(docs);
+    // Só o h1 muda de texto (no mesmo elemento); nenhuma seção entra.
+    expect(headings().slice(1)).toEqual(before.slice(1));
+    expect(screen.queryByRole("region", { name: "Critérios relacionados" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Quem é afetado" })).not.toBeInTheDocument();
+  });
+
+  it("CA1.4: achado que pede revisão e mensagens tardias: o parágrafo de verificação entra junto com a orientação", async () => {
+    const late = await openLate(
+      {
+        rule_id: "color-contrast",
+        help: "Elements must meet minimum color contrast ratio thresholds",
+        needs_review: true,
+        severity: "serious",
+        wcag_criteria: ["1.4.3"],
+        message: "Element has insufficient color contrast",
+      },
+      () => jsonResponse(axeMessages()),
+    );
+    expect(within(fix()).queryByText(REVIEW_LEAD)).not.toBeInTheDocument();
+    const docs = within(fix()).getByRole("link", { name: /^Regra color-contrast na documentação/ });
+    act(() => docs.focus());
+    const snapshot = snapshotBody();
+
+    late.release();
+    await vi.waitFor(() => expect(within(fix()).getByText(AXE_COLOR_CONTRAST.how_to_fix)).toBeInTheDocument());
+    expect([...fix().querySelectorAll("p")].map((p) => p.textContent).slice(0, 2)).toEqual([REVIEW_LEAD, AXE_COLOR_CONTRAST.how_to_fix]);
+    expect(screen.getByText("O axe não conseguiu decidir: confirme manualmente")).toBeVisible();
+    expect(diagnosis()).toEqual({ text: "Element has insufficient color contrast", lang: "en" });
+    expect(document.activeElement).toBe(docs);
+    snapshot.expectSameNodes();
+    snapshot.expectSameCriteria();
+    snapshot.expectNoNewLiveRegion();
+  });
+
+  it("orientação própria do achado e mensagens tardias: a orientação própria fica, só o título troca", async () => {
+    const own = "Descreva o mapa dos postos no alt.";
+    const late = await openLate({ how_to_fix: own }, () => jsonResponse(axeMessages()));
+    const h1 = screen.getByRole("heading", { level: 1 });
+    const ownParagraph = within(fix()).getByText(own);
+    const docs = within(fix()).getByRole("link", { name: DOCS });
+    act(() => docs.focus());
+    const sectionHtml = fix().innerHTML;
+    const snapshot = snapshotBody();
+
+    late.release();
+    await vi.waitFor(() => expect(h1).toHaveTextContent(AXE_IMAGE_ALT.title));
+    expect(within(fix()).getByText(own)).toBe(ownParagraph);
+    expect(fix()).not.toHaveTextContent(AXE_IMAGE_ALT.how_to_fix);
+    expect(fix().innerHTML).toBe(sectionHtml);
+    expect(document.activeElement).toBe(docs);
+    snapshot.expectSameNodes();
+    snapshot.expectSameCriteria();
+    snapshot.expectNoNewLiveRegion();
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ["500", () => apiError(500, "internal_error", "Erro interno do catálogo.")],
+    ["falha de rede", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["200 fora do contrato", () => jsonResponse({ ...axeMessages(), novo: true })],
+  ])("mensagens tardias com %s: nada muda no detalhe, nem o foco", async (_case, outcome) => {
+    const late = await openLate({}, outcome);
+    const h1 = screen.getByRole("heading", { level: 1, name: "Images must have alternative text" });
+    const docs = within(fix()).getByRole("link", { name: DOCS });
+    act(() => docs.focus());
+    const pageHtml = document.body.innerHTML;
+
+    late.release();
+    await vi.waitFor(() => expect(late.answered()).toBe(true));
+    // Deixa a falha chegar ao React Query e a tela renderizar de novo, se fosse o caso.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(document.body.innerHTML).toBe(pageHtml);
+    expect(screen.getByRole("heading", { level: 1 })).toBe(h1);
+    expect(h1).toHaveAttribute("lang", "en");
+    expect(document.activeElement).toBe(docs);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

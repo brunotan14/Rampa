@@ -1,7 +1,19 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { apiError, stubApi } from "../../test/api";
-import { AUDIT_ID, PAGE_ID, WCAG_CRITERIA_PATH, auditSummary, finding, pageDetail, wcagCatalog } from "../../test/fixtures";
+import { apiError, stubApi, type Handler } from "../../test/api";
+import {
+  AUDIT_ID,
+  AXE_HTML_HAS_LANG,
+  AXE_IMAGE_ALT,
+  AXE_MESSAGES_PATH,
+  PAGE_ID,
+  WCAG_CRITERIA_PATH,
+  auditSummary,
+  axeMessages,
+  finding,
+  pageDetail,
+  wcagCatalog,
+} from "../../test/fixtures";
 import { axeViolations, jsonResponse, renderRoute } from "../../test/render";
 import type { Finding, PageDetail } from "../api/types";
 import { LIVE_REFRESH_MS } from "../report";
@@ -160,7 +172,7 @@ describe("Relatório de uma página (RF-RA006, RF-RA017, RF-RA028)", () => {
     await open();
     expect(await screen.findByText("Mostrando 2 de 3, dos mais graves para os menos graves.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Mostrar mais problemas" }));
-    const link = await screen.findByRole("link", { name: "Ver o problema no elemento aside img" });
+    const link = await screen.findByRole("link", { name: "Ver o problema no elemento aside img: Images must have alternative text" });
     expect(link).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Mostrar mais problemas" })).not.toBeInTheDocument();
     expect(screen.getByText("Mostrando 3 de 3, dos mais graves para os menos graves.")).toBeInTheDocument();
@@ -315,5 +327,132 @@ describe("Relatório de uma página (RF-RA006, RF-RA017, RF-RA028)", () => {
     await act(() => vi.advanceTimersByTimeAsync(LIVE_REFRESH_MS));
     expect(await screen.findByRole("tab", { name: "Problemas 4" })).toBeInTheDocument();
     expect(screen.queryByText(/A auditoria ainda está em andamento/)).not.toBeInTheDocument();
+  });
+});
+
+// --- Mensagens do axe em português (RF-RA007, feature 003) ---------------------------------
+
+const cardTitles = () => screen.getAllByRole("article").map((c) => within(c).getByRole("heading", { level: 3 }).textContent);
+const findingLink = (id: string) =>
+  screen.getAllByRole("link").find((a) => a.getAttribute("href") === `/auditorias/${AUDIT_ID}/problemas/${id}`)!;
+const liveRegions = () => document.querySelectorAll("[aria-live], [role=status], [role=alert]").length;
+
+async function openWithMessages(messages: Handler, path = PATH, detail: PageDetail = page) {
+  stub({ detail, extra: { [AXE_MESSAGES_PATH]: messages } });
+  const view = await open(path);
+  return view;
+}
+
+describe("Mensagens do axe em português na página (RF-RA007, feature 003)", () => {
+  it("CA2.1, FR-002: cards e links dos elementos com o título em PT-BR; seletor visível, destino e origem preservados", async () => {
+    const { container } = await openWithMessages(axeMessages());
+    await vi.waitFor(() => expect(cardTitles()[0]).toBe(AXE_IMAGE_ALT.title));
+    expect(cardTitles()).toEqual(["Texto alternativo das imagens", "Texto dos links", "Contraste de cor do texto"]);
+    const cards = screen.getAllByRole("article");
+    expect(cards[0]!.querySelector("[lang]")).toBeNull();
+    expect(within(cards[0]!).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Ver o problema no elemento main > img: Texto alternativo das imagens", `/auditorias/${AUDIT_ID}/problemas/${fid(1)}`],
+      ["Ver o problema no elemento footer img: Texto alternativo das imagens", `/auditorias/${AUDIT_ID}/problemas/${fid(2)}`],
+    ]);
+    expect(findingLink(fid(1))).toHaveAccessibleName("Ver o problema no elemento main > img: Texto alternativo das imagens");
+    // FR-005: regra, origem e o aviso de revisão continuam.
+    expect(cards[0]).toHaveTextContent("image-alt");
+    expect(cards[0]).toHaveTextContent("Verificação automática (axe-core)");
+    expect(cards[2]).toHaveTextContent("O axe não conseguiu decidir: confirme manualmente");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA2.2, FR-005: aba Aprovados com o título em PT-BR, o selo 'Aprovado', a contagem da aba e a de elementos", async () => {
+    const detail = {
+      ...page,
+      passed_count: 3,
+      passed_rules: [
+        ...page.passed_rules!,
+        { rule_id: "document-title", help: "Documents must have <title> element to aid in navigation", wcag_criteria: ["2.4.2"], nodes_total: 1 },
+      ],
+    };
+    const { container } = await openWithMessages(axeMessages(), `${PATH}?aba=aprovados`, detail);
+    const panel = screen.getByRole("tabpanel", { name: "Aprovados 3" });
+    expect(screen.getByRole("tab", { name: "Aprovados 3" })).toHaveAttribute("aria-selected", "true");
+    const rules = () => within(within(panel).getByRole("list", { name: "Regras aprovadas" })).getAllByRole("listitem");
+    await vi.waitFor(() => expect(rules()[0]).toHaveTextContent(AXE_IMAGE_ALT.title));
+    expect(rules()[0]).toHaveTextContent("Aprovado");
+    expect(rules()[0]).toHaveTextContent("image-alt · WCAG 1.1.1 · Em 1 elemento");
+    expect(within(rules()[0]!).getByText(AXE_IMAGE_ALT.title)).not.toHaveAttribute("lang");
+    expect(within(rules()[1]!).getByText(AXE_HTML_HAS_LANG.title)).toBeInTheDocument();
+    // CA3.1: regra aprovada fora do catálogo fica com o texto original, em inglês.
+    expect(within(rules()[2]!).getByText("Documents must have <title> element to aid in navigation")).toHaveAttribute("lang", "en");
+    expect(rules()[2]).toHaveTextContent("Aprovado");
+    expect(panel).toHaveTextContent('"Aprovado" vale para cada regra, não para a página inteira.');
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("CA3.2: achado de heurística com o mesmo rule_id do catálogo mantém o próprio título, em português", async () => {
+    stub({
+      findings: () =>
+        jsonResponse({
+          data: [finding({ id: fid(7), source: "heuristic", help: "Texto alternativo genérico", needs_review: true, confidence: 0.7 })],
+          next_cursor: null,
+          total: 1,
+        }),
+      extra: { [AXE_MESSAGES_PATH]: axeMessages() },
+    });
+    await open();
+    await screen.findByRole("article", { name: "Texto alternativo genérico" });
+    expect(screen.getByRole("article").querySelector("[lang]")).toBeNull();
+    expect(findingLink(fid(7))).toHaveAccessibleName("Ver o problema no elemento main > img: Texto alternativo genérico");
+    expect(document.body).not.toHaveTextContent(AXE_IMAGE_ALT.title);
+  });
+});
+
+describe("Mensagens do axe indisponíveis na página: textos originais (RF-RA007, CA3.1, FR-004)", () => {
+  it.each<[string, Handler]>([
+    ["404", () => new Response("Not Found", { status: 404 })],
+    ["500", () => apiError(500, "internal_error", "Erro interno do catálogo.")],
+    ["falha de rede", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["200 com JSON ilegível", () => new Response("{", { status: 200, headers: { "Content-Type": "application/json" } })],
+    ["200 fora do contrato", { content_version: "5c124158d2b5", messages: [{ rule_id: "image-alt", title: 1 }] }],
+    ["200 sem a regra", axeMessages([AXE_HTML_HAS_LANG])],
+  ])("catálogo com %s: títulos e links com o texto original em inglês marcado, aprovados também", async (_case, messages) => {
+    const { container } = await openWithMessages(messages);
+    await screen.findByText("4 problemas.");
+    expect(cardTitles()[0]).toBe("Images must have alternative text");
+    expect(screen.getAllByRole("article")[0]!.querySelector("h3 [lang]")).toHaveAttribute("lang", "en");
+    const link = findingLink(fid(1));
+    expect(link).toHaveAccessibleName("Ver o problema no elemento main > img: Images must have alternative text");
+    expect(link.querySelector('[lang="en"]')).toHaveTextContent("Images must have alternative text");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Erro interno do catálogo/);
+    await userEvent.click(screen.getByRole("tab", { name: "Aprovados 2" }));
+    const rules = within(screen.getByRole("list", { name: "Regras aprovadas" })).getAllByRole("listitem");
+    expect(within(rules[0]!).getByText("Images must have alternative text")).toHaveAttribute("lang", "en");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each([true, false])("CA3.1: catálogo que chega (%s) ou falha com o foco num link: mesmo link, foco mantido, sem anúncio novo", async (loaded) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await openWithMessages(async () => {
+      await gate;
+      return loaded ? jsonResponse(axeMessages()) : apiError(500, "internal_error", "Erro.");
+    });
+    await screen.findByText("4 problemas.");
+    const link = findingLink(fid(2));
+    expect(link).toHaveAccessibleName("Ver o problema no elemento footer img: Images must have alternative text");
+    act(() => link.focus());
+    expect(link).toHaveFocus();
+    const regions = liveRegions();
+    const status = screen.getByRole("status").textContent;
+
+    await act(async () => release());
+    const title = loaded ? AXE_IMAGE_ALT.title : "Images must have alternative text";
+    await vi.waitFor(() => expect(link).toHaveAccessibleName(`Ver o problema no elemento footer img: ${title}`));
+    expect(findingLink(fid(2))).toBe(link);
+    expect(link).toHaveFocus();
+    expect(liveRegions()).toBe(regions);
+    expect(screen.getByRole("status").textContent).toBe(status);
+    // O teclado segue dali: Tab vai ao próximo link da lista.
+    await userEvent.tab();
+    expect(document.activeElement).toBe(findingLink(fid(3)));
   });
 });

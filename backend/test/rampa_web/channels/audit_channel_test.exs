@@ -208,10 +208,27 @@ defmodule RampaWeb.AuditChannelTest do
       assert page_id == page.id
       assert scanned > started
 
-      assert %{"score" => nil, "revision" => ^scanned, "progress" => %{"status" => "completed"}} =
+      assert %{"score" => 90, "revision" => ^scanned, "progress" => %{"status" => "completed"}} =
                assert_event("audit_completed")
 
+      assert {:ok, %{audit: %{score: 90, revision: ^scanned}}} =
+               Audits.get_audit_summary(page.audit_id)
+
       refute_push "page_failed", _payload
+    end
+
+    # RF-RA005: o zero é valor, não ausência. Dez regras críticas distintas descontam 100.
+    test "audit_completed leva score 0, distinto de nulo", %{page: page} do
+      response =
+        update_in(scanner_response("img-sem-alt"), ["axe", "violations"], fn [rule] ->
+          for i <- 1..10, do: %{rule | "id" => "regra-critica-#{i}"}
+        end)
+
+      assert {:ok, _task} = Audits.start_task(page.id, :scan, 1)
+      assert {:ok, _page} = Audits.record_scan_result(page, response)
+
+      assert %{"score" => 0, "progress" => %{"status" => "completed"}} =
+               assert_event("audit_completed")
     end
 
     test "a falha publica page_failed e audit_failed, com o erro pronto", %{page: page} do

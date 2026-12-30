@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { A11Y_MEDIA, axeViolations, emulateOnly, revealAll } from "./a11y.js";
-import { AUDIT_ID, PAGE_ID, PhoenixMock, WCAG_CATALOG, WCAG_CRITERIA_PATH, ZERO, progress, summary } from "./simulado.js";
+import { AUDIT_ID, AXE_MESSAGES_PATH, PAGE_ID, PhoenixMock, WCAG_CATALOG, WCAG_CRITERIA_PATH, ZERO, fulfillAxeMessages, progress, summary } from "./simulado.js";
 
 // RF-RA007 (M3, feat/criterios-wcag-emag), com a API e o canal simulados: o detalhe do problema
 // mostra cada critério com título, nível, resumo, link da W3C e as recomendações do eMAG 3.1 que
@@ -130,6 +130,7 @@ async function mockReport(page: Page, catalog: "ok" | "falha" = "ok") {
   });
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === AXE_MESSAGES_PATH) return fulfillAxeMessages(route);
     if (path === WCAG_CRITERIA_PATH) {
       if (catalog === "falha") {
         return route.fulfill({ status: 500, json: { error: { code: "internal_error", message: "Erro interno." } } });

@@ -297,7 +297,8 @@ defmodule Rampa.AuditsTest do
                error: nil,
                pages_found: 2,
                pages_scanned: 1,
-               pages_failed: 1
+               pages_failed: 1,
+               score: 90
              } = reload(audit)
     end
 
@@ -311,7 +312,7 @@ defmodule Rampa.AuditsTest do
 
       assert {:ok, _page} = Audits.fail_task(second.id, :scan, :blocked_address)
 
-      assert %Audit{status: :failed, error: "blocked_address", pages_failed: 2} =
+      assert %Audit{status: :failed, error: "blocked_address", pages_failed: 2, score: nil} =
                audit = reload(audit)
 
       assert %DateTime{} = audit.finished_at
@@ -351,6 +352,103 @@ defmodule Rampa.AuditsTest do
       scan_ok(page)
 
       assert %Audit{pages_found: 1, pages_scanned: 1, pages_failed: 0} = reload(audit)
+    end
+  end
+
+  describe "RF-RA005: pontuação gravada na conclusão (PRD §10.6)" do
+    test "a conclusão grava o score junto com o status, na mesma revision" do
+      page = page_fixture()
+      assert {:ok, _task} = Audits.start_task(page.id, :scan, 1)
+      assert %Audit{status: :running, score: nil, revision: started} = audit_of(page)
+
+      assert {:ok, _page} = Audits.record_scan_result(page, scanner_response("img-sem-alt"))
+
+      assert %Audit{status: :completed, score: 90, revision: revision} = audit_of(page)
+      assert revision == started + 1
+    end
+
+    test "página limpa vale 100; o incomplete do axe não desconta" do
+      for {fixture, expected} <- [{"limpa", 100}, {"contraste-incerto", 100}] do
+        page = page_fixture()
+        assert {:ok, _task} = Audits.start_task(page.id, :scan, 1)
+        assert {:ok, _page} = Audits.record_scan_result(page, scanner_response(fixture))
+
+        assert %Audit{status: :completed, score: ^expected} = audit_of(page)
+      end
+    end
+
+    test "CA2.1 a última página falha depois de outra done: completed com o score parcial" do
+      audit = audit_fixture(%{page_limit: 2})
+      first = page_fixture(%{audit: audit, url: "https://exemplo.com/a"})
+      second = page_fixture(%{audit: audit, url: "https://exemplo.com/b"})
+
+      scan_ok(first)
+      assert {:ok, _task} = Audits.start_task(second.id, :scan, 1)
+      assert %Audit{status: :running, score: nil} = reload(audit)
+
+      assert {:ok, %Page{status: :failed}} = Audits.fail_task(second.id, :scan, :timeout)
+
+      assert %Audit{status: :completed, score: 90, pages_scanned: 1, pages_failed: 1} =
+               reload(audit)
+    end
+
+    test "CA2.3 sem página analisada: failed com score nulo" do
+      page = page_fixture()
+      assert {:ok, _task} = Audits.start_task(page.id, :scan, 1)
+      assert {:ok, %Page{status: :failed}} = Audits.fail_task(page.id, :scan, :timeout)
+
+      assert %Audit{status: :failed, score: nil, pages_failed: 1} = audit_of(page)
+    end
+
+    test "enquanto a auditoria está aberta o score fica nulo" do
+      audit = audit_fixture(%{page_limit: 2})
+      first = page_fixture(%{audit: audit, url: "https://exemplo.com/a"})
+      page_fixture(%{audit: audit, url: "https://exemplo.com/b"})
+
+      scan_ok(first)
+
+      assert %Audit{status: :running, score: nil, pages_scanned: 1} = reload(audit)
+    end
+
+    test "a análise que falha depois do scan conclui com o score da página" do
+      page = page_fixture()
+      assert {:ok, _task} = Audits.add_task(page.id, :alt_text)
+      scan_ok(page)
+      assert %Audit{status: :running, score: nil} = audit_of(page)
+
+      assert {:ok, _task} = Audits.start_task(page.id, :alt_text, 1)
+      assert {:ok, %Page{status: :done}} = Audits.fail_task(page.id, :alt_text, :timeout)
+
+      assert %Audit{status: :completed, score: 90} = audit_of(page)
+    end
+
+    test "o progress_changeset aceita score só de 0 a 100" do
+      audit = audit_fixture(%{status: :running})
+
+      for score <- [0, 100] do
+        assert Audit.progress_changeset(audit, %{score: score}).valid?
+      end
+
+      for score <- [-1, 101] do
+        changeset = Audit.progress_changeset(audit, %{score: score})
+        refute changeset.valid?
+        assert %{score: [_message]} = errors_on(changeset)
+      end
+    end
+
+    test "o banco recusa score fora da faixa com erro no changeset" do
+      audit = audit_fixture(%{status: :running})
+
+      changeset =
+        audit
+        |> Audit.progress_changeset(%{})
+        |> Ecto.Changeset.force_change(:score, 101)
+
+      assert {:error, %Ecto.Changeset{errors: [score: {_message, opts}]}} =
+               Repo.update(changeset)
+
+      assert opts[:constraint] == :check
+      assert %Audit{score: nil} = reload(audit)
     end
   end
 end

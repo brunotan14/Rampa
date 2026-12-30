@@ -61,11 +61,19 @@ function stat(term: string) {
   return dt.nextElementSibling as HTMLElement;
 }
 
-/** A única região viva da tela (o carregando do `StateMessage` também é `status`, sem aria-live). */
+/** Regiões vivas da exportação em JSON (RF-RA016): a exceção à região única da tela. */
+const EXPORT_REGION = '.rp-export [role="status"]';
+
+/**
+ * A região viva da tela (`LiveRegion`). O carregando do `StateMessage` também é `status`, sem
+ * aria-live; a região da exportação (RF-RA016) fica de fora e tem de ser no máximo uma.
+ */
 const live = () => {
-  const region = document.querySelector<HTMLElement>('[role="status"][aria-live="polite"]');
-  if (!region) throw new Error("sem região viva");
-  return region;
+  const regions = [...document.querySelectorAll<HTMLElement>('[role="status"][aria-live="polite"]')].filter(
+    (region) => !region.matches(EXPORT_REGION),
+  );
+  if (regions.length !== 1) throw new Error(`esperava uma região viva da tela, achei ${regions.length}`);
+  return regions[0]!;
 };
 
 /** Todos os textos que a região viva teve, na ordem (cada troca de conteúdo). */
@@ -534,5 +542,122 @@ describe("AuditPage: auditorias recentes deste navegador (RF-RA018)", () => {
     await open();
     expect(screen.getByRole("heading", { level: 1, name: "Auditando exemplo.com.br" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+// Exportação em JSON (RF-RA016): a região de status da exportação é a exceção à região viva
+// única da tela. Garantias: um anúncio por ação, só na região da exportação; a região da tela
+// não muda nem repete a conclusão da auditoria; o foco fica no botão.
+describe("AuditPage: exportação em JSON e a região viva da tela (RF-RA016)", () => {
+  const EXPORT_URL = `/api/audits/${AUDIT_ID}/export.json`;
+  const DOCUMENT = '{"schema_version": "1", "findings": []}';
+  const STARTED = "Preparando o arquivo JSON do relatório.";
+  const DONE = "Arquivo preparado. O download foi iniciado.";
+  const UNAVAILABLE = "Não conseguimos gerar o arquivo JSON agora. Seu relatório continua salvo. Tente de novo em alguns minutos.";
+  const NOT_FOUND = "Auditoria não encontrada. Confira o endereço do relatório.";
+  const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  let exportReplies: (() => Response)[];
+  let downloads: string[];
+
+  const file = () =>
+    new Response(DOCUMENT, {
+      headers: { "Content-Type": "application/json", "Content-Length": String(new TextEncoder().encode(DOCUMENT).length) },
+    });
+  const failure = (status: number, code: string, message: string) => () =>
+    jsonResponse({ error: { code, message } }, { status });
+
+  /** Textos que uma região teve, a cada troca de conteúdo (repetição aparece duas vezes). */
+  function record(region: Element) {
+    const said: string[] = [];
+    new MutationObserver(() => {
+      const text = region.textContent ?? "";
+      if (text !== "") said.push(text);
+    }).observe(region, { childList: true, characterData: true, subtree: true });
+    return said;
+  }
+
+  beforeEach(() => {
+    exportReplies = [];
+    downloads = [];
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) !== EXPORT_URL) return base(input, init);
+      const reply = exportReplies.shift();
+      if (!reply) throw new Error("exportação pedida mais vezes que o esperado");
+      return reply();
+    });
+    URL.createObjectURL = vi.fn(() => "blob:http://localhost/relatorio");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+  });
+  afterEach(() => {
+    URL.createObjectURL = original.create;
+    URL.revokeObjectURL = original.revoke;
+    vi.restoreAllMocks();
+  });
+
+  it("conclusão ao vivo: anunciada uma vez; o botão aparecer e exportar (sucesso e erro) não mexem na região da tela", async () => {
+    const { channel, container } = await open();
+    act(() => channel().reply(at(1, { pages_scanned: 4 })));
+    const said = recordLive();
+    summary = auditSummary({ status: "completed", pages_found: 5, pages_scanned: 5, revision: 2, finished_at: "2026-11-12T14:00:09Z" });
+    act(() => channel().push("audit_completed", { ...at(2, { status: "completed", pages_scanned: 5 }), score: null }));
+    await advance(BATCH_MS);
+    const completed = "Auditoria concluída: 0 problemas em 5 páginas.";
+    expect(said).toEqual([completed]);
+    // A tela de progresso concluída não oferece a exportação; só o relatório.
+    expect(screen.queryByRole("button", { name: "Exportar JSON" })).not.toBeInTheDocument();
+
+    vi.useRealTimers();
+    await userEvent.click(screen.getByRole("button", { name: "Ver relatório" }));
+    const exportButton = await screen.findByRole("button", { name: "Exportar JSON" });
+    // O botão aparece com a região dele vazia, e a região da tela não fala de novo.
+    const exportRegion = document.querySelector(EXPORT_REGION)!;
+    expect(exportRegion).toBeEmptyDOMElement();
+    expect(said).toEqual([completed]);
+    const exported = record(exportRegion);
+
+    exportReplies.push(file, failure(503, "export_unavailable", UNAVAILABLE));
+    exportButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(exportRegion).toHaveTextContent(DONE));
+    expect(exportButton).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(exportRegion).toHaveTextContent(UNAVAILABLE));
+
+    expect(exported).toEqual([STARTED, DONE, STARTED, UNAVAILABLE]);
+    expect(said).toEqual([completed]);
+    expect(live()).toHaveTextContent(completed);
+    expect(downloads).toEqual([`rampa-auditoria-${AUDIT_ID}.json`]);
+    expect(exportButton).toHaveFocus();
+    // Duas regiões vivas: a da tela e a da exportação; nenhum alerta.
+    expect(container.querySelectorAll("[aria-live]")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("auditoria já concluída ao abrir: exportar (erro e depois sucesso) deixa a região da tela vazia", async () => {
+    summary = auditSummary({ status: "completed", pages_found: 1, pages_scanned: 1, finished_at: "2026-11-12T14:00:09Z" });
+    const { channel } = await open();
+    act(() => channel().reply(at(1, { status: "completed", pages_found: 1, pages_scanned: 1 })));
+    await advance(BATCH_MS);
+    vi.useRealTimers();
+    const exportButton = await screen.findByRole("button", { name: "Exportar JSON" });
+    const said = recordLive();
+    const exportRegion = document.querySelector(EXPORT_REGION)!;
+    const exported = record(exportRegion);
+
+    exportReplies.push(failure(404, "audit_not_found", NOT_FOUND), file);
+    await userEvent.click(exportButton);
+    await vi.waitFor(() => expect(exportRegion).toHaveTextContent(NOT_FOUND));
+    await userEvent.click(exportButton);
+    await vi.waitFor(() => expect(exportRegion).toHaveTextContent(DONE));
+
+    expect(exported).toEqual([STARTED, NOT_FOUND, STARTED, DONE]);
+    expect(said).toEqual([]);
+    expect(live()).toBeEmptyDOMElement();
+    expect(exportButton).toHaveFocus();
   });
 });

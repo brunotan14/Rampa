@@ -1,0 +1,331 @@
+{
+  "source": {
+    "package": "axe-core",
+    "version": "4.14.0",
+    "locale": "pt_BR",
+    "license": "MPL-2.0"
+  },
+  "editorial_version": "2026-11-29.1",
+  "messages": [
+    {
+      "rule_id": "area-alt",
+      "title": "Texto alternativo das áreas de mapa de imagem",
+      "how_to_fix": "Dê a cada <area> com link um texto alternativo, no atributo alt ou em aria-label. O texto diz o destino ou a ação da área, não a aparência dela. Quem usa leitor de tela ouve esse texto no lugar da imagem."
+    },
+    {
+      "rule_id": "aria-allowed-attr",
+      "title": "Atributos ARIA aceitos pela função do elemento",
+      "how_to_fix": "Use só os atributos ARIA que a função (role) do elemento aceita. Remova o atributo que não se aplica ou troque a função por uma que o aceite. A especificação WAI-ARIA lista os atributos de cada função."
+    },
+    {
+      "rule_id": "aria-braille-equivalent",
+      "title": "Equivalente sem braille dos atributos aria-braille",
+      "how_to_fix": "Um elemento com aria-braillelabel precisa também de um nome comum: o texto do elemento, aria-label ou aria-labelledby. Com aria-brailleroledescription, inclua também aria-roledescription. Sem esse equivalente, as tecnologias assistivas podem ignorar o texto em braille."
+    },
+    {
+      "rule_id": "aria-command-name",
+      "title": "Nome dos botões, links e itens de menu ARIA",
+      "how_to_fix": "Dê um nome a cada elemento com role=\"button\", role=\"link\" ou role=\"menuitem\": um texto visível dentro dele, aria-label ou aria-labelledby. Sem nome, quem usa leitor de tela ouve só a função e não sabe o que o comando faz."
+    },
+    {
+      "rule_id": "aria-conditional-attr",
+      "title": "Atributos ARIA usados como a função define",
+      "how_to_fix": "Alguns atributos ARIA só valem em certas situações. Numa linha (<tr> ou role=\"row\"), aria-level, aria-posinset, aria-setsize e aria-expanded só valem dentro de uma treegrid: numa tabela ou grid, remova-os, ou use role=\"treegrid\" se as linhas se expandem como árvore. Em <input type=\"checkbox\"> ou <input type=\"radio\"> nativo, remova aria-checked ou deixe-o igual ao estado real do campo."
+    },
+    {
+      "rule_id": "aria-deprecated-role",
+      "title": "Função ARIA obsoleta",
+      "how_to_fix": "Troque a função (role) obsoleta, como directory, por uma função atual da especificação WAI-ARIA ou pelo elemento HTML equivalente. Funções obsoletas podem ser ignoradas pelas tecnologias assistivas."
+    },
+    {
+      "rule_id": "aria-hidden-body",
+      "title": "aria-hidden no corpo da página",
+      "how_to_fix": "Remova aria-hidden=\"true\" do elemento <body>. Com ele, a página inteira fica escondida para os leitores de tela, e quem os usa não encontra conteúdo nenhum."
+    },
+    {
+      "rule_id": "aria-hidden-focus",
+      "title": "Foco em elemento escondido com aria-hidden",
+      "how_to_fix": "Um elemento com aria-hidden=\"true\" não pode receber foco nem conter elementos que recebam. Tire o aria-hidden ou impeça o foco, com tabindex=\"-1\" ou disabled em cada controle dentro dele. Sem isso, o foco do teclado para num ponto que o leitor de tela não anuncia."
+    },
+    {
+      "rule_id": "aria-input-field-name",
+      "title": "Nome dos campos de entrada ARIA",
+      "how_to_fix": "Dê um nome a cada elemento com função de campo, como role=\"combobox\", \"listbox\", \"searchbox\", \"slider\", \"spinbutton\" ou \"textbox\". Use aria-labelledby apontando para o rótulo visível, ou aria-label. Sem nome, quem usa leitor de tela não sabe o que preencher."
+    },
+    {
+      "rule_id": "aria-meter-name",
+      "title": "Nome dos medidores ARIA",
+      "how_to_fix": "Dê um nome a cada elemento com role=\"meter\", com aria-label ou aria-labelledby. O nome diz o que está sendo medido, como \"Uso do armazenamento\"."
+    },
+    {
+      "rule_id": "aria-progressbar-name",
+      "title": "Nome das barras de progresso ARIA",
+      "how_to_fix": "Dê um nome a cada elemento com role=\"progressbar\", com aria-label ou aria-labelledby. O nome diz o que está em andamento, como \"Envio do arquivo\"."
+    },
+    {
+      "rule_id": "aria-prohibited-attr",
+      "title": "Atributo ARIA proibido para a função do elemento",
+      "how_to_fix": "Remova o atributo ARIA que a função do elemento proíbe. Exemplo: aria-label num <div> ou <span> sem função é ignorado por muitos leitores de tela. Para dar nome, mostre o texto na tela ou use um elemento ou uma função que aceite nome."
+    },
+    {
+      "rule_id": "aria-required-attr",
+      "title": "Atributos ARIA obrigatórios da função",
+      "how_to_fix": "Inclua os atributos que a função do elemento exige. Exemplos: role=\"checkbox\" precisa de aria-checked, role=\"slider\" precisa de aria-valuenow e role=\"heading\" precisa de aria-level. Sem eles, a tecnologia assistiva não informa o estado ou o valor do elemento."
+    },
+    {
+      "rule_id": "aria-required-children",
+      "title": "Filhos obrigatórios da função ARIA",
+      "how_to_fix": "Algumas funções precisam conter filhos com funções específicas. Exemplos: role=\"list\" contém role=\"listitem\", e role=\"tablist\" contém role=\"tab\". Ajuste a estrutura para os filhos terem essas funções, ou use os elementos HTML nativos."
+    },
+    {
+      "rule_id": "aria-required-parent",
+      "title": "Pai obrigatório da função ARIA",
+      "how_to_fix": "Algumas funções só fazem sentido dentro de um pai específico. Exemplos: role=\"listitem\" fica dentro de role=\"list\", role=\"tab\" dentro de role=\"tablist\" e role=\"option\" dentro de role=\"listbox\". Coloque o elemento dentro do pai certo ou use os elementos HTML nativos."
+    },
+    {
+      "rule_id": "aria-roles",
+      "title": "Valor do atributo role",
+      "how_to_fix": "Use no atributo role só funções que existem na especificação WAI-ARIA, sem erro de digitação e sem funções abstratas, como widget ou landmark. Quando houver um elemento HTML com a mesma função, prefira o elemento."
+    },
+    {
+      "rule_id": "aria-tab-name",
+      "title": "Nome das abas ARIA",
+      "how_to_fix": "Dê um nome a cada elemento com role=\"tab\": um texto visível dentro dele, aria-label ou aria-labelledby. Sem nome, quem usa leitor de tela não sabe o que cada aba mostra."
+    },
+    {
+      "rule_id": "aria-toggle-field-name",
+      "title": "Nome das caixas de seleção e chaves ARIA",
+      "how_to_fix": "Dê um nome a cada elemento de marcar, como role=\"checkbox\", \"switch\", \"radio\", \"menuitemcheckbox\" ou \"menuitemradio\". Use um texto visível dentro dele, aria-label ou aria-labelledby. Sem nome, quem usa leitor de tela não sabe o que está marcando."
+    },
+    {
+      "rule_id": "aria-tooltip-name",
+      "title": "Nome das dicas ARIA",
+      "how_to_fix": "Dê um nome a cada elemento com role=\"tooltip\": o texto da própria dica, aria-label ou aria-labelledby. Sem nome, a dica não é anunciada pelo leitor de tela."
+    },
+    {
+      "rule_id": "aria-valid-attr",
+      "title": "Nome dos atributos ARIA",
+      "how_to_fix": "Corrija o nome de cada atributo que começa com aria- para um atributo da especificação WAI-ARIA. Confira a digitação: aria-labelledby, e não aria-labeledby. Atributo com nome inválido é ignorado pelas tecnologias assistivas."
+    },
+    {
+      "rule_id": "aria-valid-attr-value",
+      "title": "Valor dos atributos ARIA",
+      "how_to_fix": "Use em cada atributo ARIA um valor que ele aceita. Exemplos: aria-expanded aceita true ou false, e aria-labelledby e aria-controls apontam para ids que existem na página. Com valor inválido, a tecnologia assistiva anuncia errado ou ignora o atributo."
+    },
+    {
+      "rule_id": "autocomplete-valid",
+      "title": "Valor do atributo autocomplete",
+      "how_to_fix": "Use no autocomplete um valor da lista do HTML que corresponda ao dado pedido, como name, email, tel ou postal-code. Com o valor certo, o navegador preenche o campo, o que ajuda pessoas com deficiência motora ou cognitiva. Se o campo não pede dado pessoal, use off ou remova o atributo."
+    },
+    {
+      "rule_id": "avoid-inline-spacing",
+      "title": "Espaçamento de texto ajustável",
+      "how_to_fix": "Não use !important em letter-spacing, word-spacing e line-height no atributo style. Assim, quem precisa de mais espaço entre letras, palavras e linhas consegue ajustar o texto com a própria folha de estilos."
+    },
+    {
+      "rule_id": "blink",
+      "title": "Texto piscante (elemento blink)",
+      "how_to_fix": "Remova o elemento <blink>. Para destacar o texto, use um estilo sem movimento, como negrito ou um ícone. Texto que pisca distrai e é difícil de ler, sobretudo para pessoas com deficiência cognitiva ou baixa visão."
+    },
+    {
+      "rule_id": "button-name",
+      "title": "Nome dos botões",
+      "how_to_fix": "Dê a cada botão um nome que diga a ação: um texto visível dentro dele, aria-label ou aria-labelledby. Botão só com ícone também precisa de nome em texto. Sem nome, quem usa leitor de tela ouve só \"botão\"."
+    },
+    {
+      "rule_id": "bypass",
+      "title": "Atalho para pular blocos repetidos",
+      "how_to_fix": "Ofereça um jeito de pular o que se repete em todas as páginas, como o menu e o cabeçalho. Use um link \"Pular para o conteúdo\" no início, a região <main> ou títulos que marquem as seções. Assim, quem navega pelo teclado ou usa leitor de tela chega direto ao conteúdo."
+    },
+    {
+      "rule_id": "color-contrast",
+      "title": "Contraste de cor do texto",
+      "how_to_fix": "Aumente o contraste entre o texto e o fundo: o mínimo é 4,5:1 para texto normal e 3:1 para texto grande (24 px, ou 18,66 px em negrito). Escureça o texto ou clareie o fundo. Com fundo de imagem ou gradiente, meça o contraste no ponto mais claro e no mais escuro."
+    },
+    {
+      "rule_id": "definition-list",
+      "title": "Estrutura das listas de definição",
+      "how_to_fix": "Dentro de <dl>, use só grupos de <dt> seguidos de <dd>, que podem ficar dentro de um <div>, além de <script> e <template>. Mova o resto para dentro de um <dt> ou <dd>. Assim, o leitor de tela anuncia cada termo com a sua definição."
+    },
+    {
+      "rule_id": "dlitem",
+      "title": "Termos e definições fora de uma lista de definição",
+      "how_to_fix": "Coloque cada <dt> e <dd> dentro de um <dl>, ou de um <div> que seja filho direto do <dl>. Fora da lista, o leitor de tela não relaciona o termo com a definição."
+    },
+    {
+      "rule_id": "document-title",
+      "title": "Título da página",
+      "how_to_fix": "Inclua no <head> um elemento <title> que diga o assunto da página, como \"Agendamento de consultas - Prefeitura\". O título é o primeiro texto que o leitor de tela anuncia e identifica a aba do navegador."
+    },
+    {
+      "rule_id": "duplicate-id-aria",
+      "title": "Ids repetidos usados por ARIA ou rótulos",
+      "how_to_fix": "Dê um id único a cada elemento apontado por aria-labelledby, aria-describedby, outros atributos ARIA ou <label for>. Com o id repetido, o leitor de tela pode anunciar o nome ou a descrição de outro elemento."
+    },
+    {
+      "rule_id": "form-field-multiple-labels",
+      "title": "Campo com mais de um rótulo",
+      "how_to_fix": "Deixe um só <label> para cada campo. Para um texto extra, como uma instrução ou o formato esperado, ligue-o ao campo com aria-describedby. Com vários rótulos, cada leitor de tela anuncia de um jeito, e parte do texto se perde."
+    },
+    {
+      "rule_id": "frame-focusable-content",
+      "title": "Acesso pelo teclado ao conteúdo dos quadros",
+      "how_to_fix": "Remova tabindex=\"-1\" do <iframe> ou <frame> que tem links, botões ou campos. Com ele, quem navega pelo teclado não consegue chegar ao conteúdo do quadro."
+    },
+    {
+      "rule_id": "frame-title",
+      "title": "Nome dos quadros (iframe)",
+      "how_to_fix": "Dê a cada <iframe> e <frame> um title ou aria-label que diga o conteúdo, como \"Mapa da unidade\" ou \"Vídeo de apresentação\". Quem usa leitor de tela ouve esse nome para decidir se entra no quadro."
+    },
+    {
+      "rule_id": "frame-title-unique",
+      "title": "Nomes diferentes para os quadros",
+      "how_to_fix": "Dê a cada <iframe> e <frame> da página um title que o diferencie dos outros. Com nomes repetidos, quem usa leitor de tela não sabe qual quadro escolher."
+    },
+    {
+      "rule_id": "html-has-lang",
+      "title": "Idioma da página",
+      "how_to_fix": "Inclua o atributo lang no elemento <html>, com o idioma principal da página, como lang=\"pt-BR\". Com ele, o leitor de tela pronuncia o texto com as regras do idioma certo."
+    },
+    {
+      "rule_id": "html-lang-valid",
+      "title": "Código do idioma da página",
+      "how_to_fix": "Use no lang do <html> um código de idioma válido (BCP 47), como pt-BR, pt ou en. Com um código inválido, o leitor de tela usa a pronúncia errada."
+    },
+    {
+      "rule_id": "html-xml-lang-mismatch",
+      "title": "Mesmo idioma em lang e xml:lang",
+      "how_to_fix": "Quando o <html> tiver lang e xml:lang, use o mesmo idioma base nos dois, como lang=\"pt-BR\" e xml:lang=\"pt-BR\". Se o xml:lang não for necessário, remova-o."
+    },
+    {
+      "rule_id": "image-alt",
+      "title": "Texto alternativo das imagens",
+      "how_to_fix": "Dê a cada <img> um alt que transmita a mesma informação da imagem, em poucas palavras. Imagem só decorativa leva alt vazio (alt=\"\") ou role=\"presentation\". Quem usa leitor de tela ouve o alt no lugar da imagem."
+    },
+    {
+      "rule_id": "input-button-name",
+      "title": "Nome dos botões de formulário",
+      "how_to_fix": "Dê a cada <input> de tipo button, submit ou reset um nome que diga a ação, no atributo value, em aria-label ou em aria-labelledby. Sem nome, quem usa leitor de tela ouve só \"botão\"."
+    },
+    {
+      "rule_id": "input-image-alt",
+      "title": "Texto alternativo dos botões de imagem",
+      "how_to_fix": "Dê a cada <input type=\"image\"> um alt que diga a ação do botão, como \"Pesquisar\", e não a aparência da imagem. Sem ele, quem usa leitor de tela não sabe o que o botão faz."
+    },
+    {
+      "rule_id": "label",
+      "title": "Rótulo dos campos de formulário",
+      "how_to_fix": "Dê a cada campo um rótulo visível ligado a ele: <label for=\"id-do-campo\"> ou o campo dentro do <label>. Sem texto visível, use aria-label ou aria-labelledby. Evite usar só o placeholder: ele some quando a pessoa começa a digitar."
+    },
+    {
+      "rule_id": "label-content-name-mismatch",
+      "title": "Texto visível dentro do nome do elemento",
+      "how_to_fix": "Faça o nome do elemento, definido em aria-label ou aria-labelledby, conter o texto que aparece na tela, de preferência no começo. Quem usa comando de voz fala o que vê, como \"clicar em Enviar\", e o comando só funciona se o nome tiver essas palavras."
+    },
+    {
+      "rule_id": "link-in-text-block",
+      "title": "Links que se distinguem sem depender da cor",
+      "how_to_fix": "Destaque os links dentro do texto com algo além da cor, como sublinhado. Se usar só a cor, o contraste com o texto ao redor precisa ser de pelo menos 3:1, e o link precisa ganhar outro destaque no foco e ao passar o mouse."
+    },
+    {
+      "rule_id": "link-name",
+      "title": "Texto dos links",
+      "how_to_fix": "Dê a cada link um texto que diga o destino: o texto do próprio link, o alt da imagem dentro dele, aria-label ou aria-labelledby. Link só com ícone, ou com imagem sem alt, fica sem nome, e quem usa leitor de tela ouve só \"link\"."
+    },
+    {
+      "rule_id": "list",
+      "title": "Estrutura das listas",
+      "how_to_fix": "Dentro de <ul> e <ol>, use só elementos <li>, além de <script> e <template>. Coloque o resto do conteúdo dentro de um <li>. Assim, o leitor de tela anuncia a lista e quantos itens ela tem."
+    },
+    {
+      "rule_id": "listitem",
+      "title": "Itens de lista fora de uma lista",
+      "how_to_fix": "Coloque cada <li> dentro de um <ul>, <ol> ou <menu>. Fora de uma lista, o leitor de tela não anuncia o item como parte de um conjunto."
+    },
+    {
+      "rule_id": "marquee",
+      "title": "Texto em movimento (elemento marquee)",
+      "how_to_fix": "Remova o elemento <marquee> e mostre o texto parado. Se o movimento for necessário, ofereça um controle para pausar, parar ou esconder. Texto que se move é difícil de ler e distrai."
+    },
+    {
+      "rule_id": "meta-refresh",
+      "title": "Atualização automática da página",
+      "how_to_fix": "Remova o <meta http-equiv=\"refresh\"> com tempo de espera, ou troque por um redirecionamento imediato no servidor. Se o conteúdo precisar ser atualizado, deixe a pessoa decidir quando, por exemplo com um botão. A atualização automática interrompe a leitura e tira o foco do lugar."
+    },
+    {
+      "rule_id": "meta-viewport",
+      "title": "Zoom da página",
+      "how_to_fix": "No <meta name=\"viewport\">, não use user-scalable=no e não limite o maximum-scale a menos de 2. Pessoas com baixa visão precisam ampliar a página até pelo menos 200%."
+    },
+    {
+      "rule_id": "nested-interactive",
+      "title": "Controles interativos um dentro do outro",
+      "how_to_fix": "Não coloque um controle dentro de outro, como um botão dentro de um link ou um link dentro de um botão. Separe os dois. Um dentro do outro, eles podem não ser anunciados pelo leitor de tela e confundem o foco do teclado."
+    },
+    {
+      "rule_id": "no-autoplay-audio",
+      "title": "Áudio que toca sozinho",
+      "how_to_fix": "Não toque áudio automaticamente por mais de 3 segundos. Se tocar, ofereça no começo da página um controle visível para pausar ou silenciar. O som automático encobre a voz do leitor de tela."
+    },
+    {
+      "rule_id": "object-alt",
+      "title": "Texto alternativo dos objetos incorporados (object)",
+      "how_to_fix": "Dê a cada <object> um texto alternativo que transmita o conteúdo dele: aria-label, aria-labelledby, title ou um texto dentro do <object>. Quem usa leitor de tela depende desse texto para saber o que o objeto mostra."
+    },
+    {
+      "rule_id": "role-img-alt",
+      "title": "Texto alternativo de elementos com função de imagem",
+      "how_to_fix": "Dê a cada elemento com role=\"img\" um nome, em aria-label ou aria-labelledby, que transmita o que a imagem mostra. Se ele for só decorativo, troque a função por role=\"presentation\" ou esconda-o com aria-hidden=\"true\"."
+    },
+    {
+      "rule_id": "scrollable-region-focusable",
+      "title": "Acesso pelo teclado às áreas com rolagem",
+      "how_to_fix": "Uma área com rolagem própria precisa receber o foco do teclado, ou conter um elemento que receba. Inclua tabindex=\"0\" na área e dê um nome a ela, com aria-label ou aria-labelledby. Sem isso, quem navega pelo teclado não consegue rolar o conteúdo."
+    },
+    {
+      "rule_id": "select-name",
+      "title": "Rótulo das listas de seleção",
+      "how_to_fix": "Dê a cada <select> um rótulo visível ligado a ele com <label for>, ou use aria-label ou aria-labelledby. Sem rótulo, quem usa leitor de tela não sabe o que está escolhendo."
+    },
+    {
+      "rule_id": "server-side-image-map",
+      "title": "Mapa de imagem processado no servidor",
+      "how_to_fix": "Troque o mapa de imagem do servidor (<img ismap>) por um mapa no navegador (<map> com <area>) ou por links comuns. No mapa do servidor, as áreas só funcionam com o mouse e não têm texto para o leitor de tela."
+    },
+    {
+      "rule_id": "summary-name",
+      "title": "Nome dos resumos expansíveis (summary)",
+      "how_to_fix": "Dê a cada <summary> um texto visível que diga o que a seção guarda, como \"Ver horários\". Sem texto visível, use aria-label ou aria-labelledby. Sem nome, quem usa leitor de tela não sabe o que vai abrir."
+    },
+    {
+      "rule_id": "svg-img-alt",
+      "title": "Texto alternativo das imagens SVG",
+      "how_to_fix": "Dê a cada <svg> com role=\"img\" um nome que transmita o que ele mostra: um <title> como primeiro filho, aria-label ou aria-labelledby. Se o SVG for só decorativo, tire o role=\"img\" e use aria-hidden=\"true\"."
+    },
+    {
+      "rule_id": "target-size",
+      "title": "Tamanho da área de toque",
+      "how_to_fix": "Deixe cada alvo de toque ou clique com pelo menos 24 por 24 pixels, ou com espaço livre ao redor que complete essa medida. Aumente a área do controle ou afaste os alvos vizinhos. Links dentro de um parágrafo são exceção. Alvos pequenos e colados são difíceis de acertar para quem tem tremor nas mãos."
+    },
+    {
+      "rule_id": "td-headers-attr",
+      "title": "Atributo headers das células de tabela",
+      "how_to_fix": "Faça o atributo headers de cada célula apontar só para ids de cabeçalhos (<th>) da mesma tabela. Com um id que não existe ou de outra tabela, o leitor de tela anuncia o cabeçalho errado ou nenhum."
+    },
+    {
+      "rule_id": "th-has-data-cells",
+      "title": "Cabeçalhos de tabela ligados aos dados",
+      "how_to_fix": "Cada <th>, ou elemento com role=\"columnheader\" ou \"rowheader\", precisa descrever células de dados da tabela. Remova cabeçalhos sem dados na coluna ou na linha, ou use <td> na célula que não é cabeçalho."
+    },
+    {
+      "rule_id": "valid-lang",
+      "title": "Código do idioma de trechos da página",
+      "how_to_fix": "Use no atributo lang de cada trecho um código de idioma válido (BCP 47), como en para inglês ou es para espanhol. Com um código inválido, o leitor de tela lê o trecho com a pronúncia errada."
+    },
+    {
+      "rule_id": "video-caption",
+      "title": "Legendas dos vídeos",
+      "how_to_fix": "Ofereça em cada vídeo com som legendas sincronizadas com as falas e os sons importantes, por exemplo com <track kind=\"captions\"> no <video>. Pessoas surdas ou com perda auditiva dependem delas para acompanhar o vídeo."
+    }
+  ]
+}

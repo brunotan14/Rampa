@@ -182,7 +182,11 @@ defmodule RampaWeb.Schemas.AuditSummary do
           maximum: 100,
           nullable: true,
           description:
-            "Indicador de problemas encontrados automaticamente (PRD §10.6). `null` até o M3."
+            "Indicador de problemas encontrados automaticamente (PRD §10.6): inteiro de 0 a " <>
+              "100, gravado na conclusão da auditoria, com a média das páginas analisadas com " <>
+              "sucesso. `null` quando indisponível: auditoria não concluída, sem página " <>
+              "analisada com sucesso ou relatório concluído antes da entrega da pontuação " <>
+              "(legado)."
         },
         totals_by_severity: RampaWeb.Schemas.SeverityTotals,
         needs_review_by_severity: %Schema{
@@ -514,6 +518,7 @@ defmodule RampaWeb.Schemas.TopIssue do
   require OpenApiSpex
 
   alias OpenApiSpex.Schema
+  alias Rampa.Audits.Finding
 
   count = %Schema{type: :integer, minimum: 1}
 
@@ -549,6 +554,14 @@ defmodule RampaWeb.Schemas.TopIssue do
           type: :string,
           format: :uuid,
           description: "O achado mais grave da regra, para abrir o detalhe."
+        },
+        source: %Schema{
+          type: :string,
+          enum: Enum.map(Finding.sources(), &Atom.to_string/1),
+          description:
+            "Origem do achado de `sample_finding_id` (o mesmo que dá o `help`). Opcional: " <>
+              "versões anteriores do backend não o enviam. O cliente só aplica as mensagens " <>
+              "do axe em português (`GET /api/axe/messages`) quando é `axe`."
         }
       }
     },
@@ -961,6 +974,144 @@ defmodule RampaWeb.Schemas.WcagCriteriaResponse do
         data: %Schema{type: :array, items: RampaWeb.Schemas.WcagCriterion}
       }
     },
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.AxeMessage do
+  @moduledoc false
+  require OpenApiSpex
+
+  alias OpenApiSpex.Schema
+  alias Rampa.AxeMessages.Catalog
+
+  OpenApiSpex.schema(
+    %{
+      title: "AxeMessage",
+      description:
+        "Título e orientação em português de uma regra do axe (RF-RA007). O cliente cruza " <>
+          "pelo `rule_id` dos achados de origem `axe` e das regras aprovadas.",
+      type: :object,
+      required: [:rule_id, :title, :how_to_fix],
+      additionalProperties: false,
+      properties: %{
+        rule_id: %Schema{
+          type: :string,
+          pattern: Catalog.rule_id_pattern(),
+          maxLength: Catalog.rule_id_max_length(),
+          example: "image-alt"
+        },
+        title: %Schema{
+          type: :string,
+          minLength: 1,
+          maxLength: Catalog.title_max_length(),
+          description:
+            "Nome curto do que a regra verifica. Vale para o problema, para a ocorrência " <>
+              "que pede revisão e para a regra aprovada.",
+          example: "Texto alternativo das imagens"
+        },
+        how_to_fix: %Schema{
+          type: :string,
+          minLength: 1,
+          maxLength: Catalog.how_to_fix_max_length(),
+          description:
+            "Orientação de correção no nível da regra, sem afirmar que a ocorrência é um " <>
+              "problema certo. A orientação própria do achado (`how_to_fix`), quando houver, " <>
+              "tem precedência."
+        }
+      }
+    },
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.AxeMessagesResponse do
+  @moduledoc false
+  require OpenApiSpex
+
+  alias OpenApiSpex.Schema
+
+  OpenApiSpex.schema(
+    %{
+      title: "AxeMessagesResponse",
+      description:
+        "Catálogo das mensagens do axe em português do Brasil, uma por regra que o scanner " <>
+          "roda, em ordem crescente de `rule_id`, sem repetição. Conteúdo fixo, igual para " <>
+          "todas as auditorias, inclusive as gravadas antes dele.",
+      type: :object,
+      required: [:content_version, :messages],
+      additionalProperties: false,
+      properties: %{
+        content_version: %Schema{
+          type: :string,
+          pattern: "^[0-9a-f]{12}$",
+          description: "Muda quando um `rule_id`, título ou orientação do catálogo muda."
+        },
+        messages: %Schema{type: :array, items: RampaWeb.Schemas.AxeMessage}
+      }
+    },
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.ReportExport do
+  @moduledoc false
+  require OpenApiSpex
+
+  alias OpenApiSpex.Schema
+
+  # Não redefine o documento: a estrutura tem uma fonte só, o JSON Schema canônico
+  # (`shared/export/report-v1.schema.json`, `Rampa.Audits.ExportSchema`), indicado em
+  # `externalDocs`. Sem `$ref` remoto: o gerador de tipos do frontend não precisa resolvê-lo.
+  OpenApiSpex.schema(
+    %{
+      title: "ReportExport",
+      description:
+        "Relatório completo da auditoria (RF-RA016). A estrutura é definida só pelo JSON " <>
+          "Schema publicado em `GET /api/exports/schemas/1.json` (draft-07, versão do formato " <>
+          "em `schema_version`); esta especificação não a repete.",
+      type: :object,
+      additionalProperties: true,
+      externalDocs: %OpenApiSpex.ExternalDocumentation{
+        description: "JSON Schema da versão 1 do relatório exportado.",
+        url: "/api/exports/schemas/1.json"
+      }
+    },
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.ExportNotReady do
+  @moduledoc false
+  require OpenApiSpex
+
+  OpenApiSpex.schema(
+    RampaWeb.Schemas.error(
+      "ExportNotReady",
+      "A auditoria não está concluída (`queued`, `running`, `failed` ou `cancelled`): o " <>
+        "relatório completo só é exportado de uma auditoria `completed`.",
+      RampaWeb.Schemas.codes(:export_audit, 409)
+    ),
+    struct?: false,
+    derive?: false
+  )
+end
+
+defmodule RampaWeb.Schemas.ExportUnavailable do
+  @moduledoc false
+  require OpenApiSpex
+
+  OpenApiSpex.schema(
+    RampaWeb.Schemas.error(
+      "ExportUnavailable",
+      "Não foi possível preparar o arquivo agora (outra exportação em andamento, falta de " <>
+        "espaço ou preparação acima do prazo). Passageiro: dá para tentar de novo.",
+      RampaWeb.Schemas.codes(:export_audit, 503)
+    ),
     struct?: false,
     derive?: false
   )
