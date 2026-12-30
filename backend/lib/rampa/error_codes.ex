@@ -62,7 +62,16 @@ defmodule Rampa.ErrorCodes do
       invalid_limit: 422,
       invalid_cursor: 422
     ],
-    get_finding: [audit_not_found: 404, finding_not_found: 404]
+    get_finding: [audit_not_found: 404, finding_not_found: 404],
+    # RF-RA016: `GET /api/audits/:id/export.json`. `export_not_ready` para qualquer estado
+    # diferente de `completed`; `export_unavailable` para exportação simultânea ocupada, falta
+    # de espaço ou preparação acima do prazo (passageiro: dá para tentar de novo).
+    export_audit: [
+      audit_not_found: 404,
+      export_not_ready: 409,
+      internal_error: 500,
+      export_unavailable: 503
+    ]
   }
 
   # Recusas do join no canal `audit:<id>` (RF-RA004). Sem status HTTP: voltam na resposta do
@@ -84,7 +93,13 @@ defmodule Rampa.ErrorCodes do
   @statuses @api |> Map.values() |> List.flatten() |> Kernel.++(@http) |> Map.new()
 
   @type operation ::
-          :create_audit | :get_audit | :list_pages | :get_page | :list_findings | :get_finding
+          :create_audit
+          | :get_audit
+          | :list_pages
+          | :get_page
+          | :list_findings
+          | :get_finding
+          | :export_audit
 
   @doc "Códigos de erro do contrato do scanner."
   @spec scanner() :: [atom()]

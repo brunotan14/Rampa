@@ -49,6 +49,8 @@ defmodule Rampa.Application do
       # Canais `audit:<id>` abertos por conexão (limite em `RampaWeb.AuditChannel`).
       {Registry, keys: :duplicate, name: RampaWeb.AuditChannel.Registry},
       {Oban, Application.fetch_env!(:rampa, Oban)},
+      # Exportação em JSON (RF-RA016): vaga única, geradores e arquivos efêmeros.
+      Rampa.Audits.Export.Supervisor,
       # Start to serve requests, typically the last entry
       # Origens do websocket (`PHX_ALLOWED_ORIGINS`): validadas antes do endpoint; inválidas
       # impedem a subida. Não fica processo vivo (`:ignore`).

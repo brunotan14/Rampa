@@ -64,3 +64,6 @@ config :phoenix, :stacktrace_depth, 20
 
 # Initialize plugs at runtime for faster development compilation
 config :phoenix, :plug_init_mode, :runtime
+
+# Arquivos efêmeros da exportação em JSON (RF-RA016): diretório próprio, descartável, fora do Git.
+config :rampa, :export, dir: Path.expand("../tmp/exports", __DIR__)
