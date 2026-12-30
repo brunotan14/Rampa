@@ -37,7 +37,7 @@ defmodule RampaWeb.ApiSpecTest do
   defp create(conn, body), do: post(conn, ~p"/api/audits", body)
 
   describe "a especificação" do
-    test "é servida em /api/openapi.json com as nove rotas", %{conn: conn} do
+    test "é servida em /api/openapi.json com as onze rotas", %{conn: conn} do
       spec = conn |> get("/api/openapi.json") |> json_response(200)
 
       assert spec["openapi"] =~ ~r/^3\./
@@ -46,7 +46,31 @@ defmodule RampaWeb.ApiSpecTest do
       assert Map.keys(spec["paths"]) |> Enum.sort() ==
                ~w(/api/audits /api/audits/{audit_id}/findings /api/audits/{audit_id}/findings/{id}
                   /api/audits/{audit_id}/pages /api/audits/{audit_id}/pages/{id}
-                  /api/audits/{id} /api/axe/messages /api/health /api/wcag/criteria)
+                  /api/audits/{id} /api/audits/{id}/export.json /api/axe/messages
+                  /api/exports/schemas/1.json /api/health /api/wcag/criteria)
+    end
+
+    # RF-RA016: o documento exportado não é redefinido na spec; ela aponta para o JSON Schema
+    # canônico, sem `$ref` remoto que o gerador de tipos precise resolver.
+    test "a exportação aponta para o schema canônico por externalDocs", %{conn: conn} do
+      spec = conn |> get("/api/openapi.json") |> json_response(200)
+      export = spec["paths"]["/api/audits/{id}/export.json"]["get"]
+
+      assert export["externalDocs"]["url"] == "/api/exports/schemas/1.json"
+
+      assert %{"Content-Disposition" => _, "Content-Length" => _} =
+               export["responses"]["200"]["headers"]
+
+      assert spec["components"]["schemas"]["ReportExport"]["externalDocs"]["url"] ==
+               "/api/exports/schemas/1.json"
+
+      refute spec["components"]["schemas"]["ReportExport"]["properties"]
+
+      schema_route = spec["paths"]["/api/exports/schemas/1.json"]["get"]
+      assert Map.keys(schema_route["responses"]["200"]["content"]) == ["application/schema+json"]
+
+      refs = spec |> Jason.encode!() |> then(&Regex.scan(~r/"\$ref":"([^"]+)"/, &1))
+      assert Enum.all?(refs, fn [_, ref] -> String.starts_with?(ref, "#/") end)
     end
 
     test "documenta o Idempotency-Key, o Retry-After do 429 e o cursor", %{spec: spec} do
@@ -69,7 +93,8 @@ defmodule RampaWeb.ApiSpecTest do
         list_pages: spec.paths["/api/audits/{audit_id}/pages"].get,
         get_page: spec.paths["/api/audits/{audit_id}/pages/{id}"].get,
         list_findings: spec.paths["/api/audits/{audit_id}/findings"].get,
-        get_finding: spec.paths["/api/audits/{audit_id}/findings/{id}"].get
+        get_finding: spec.paths["/api/audits/{audit_id}/findings/{id}"].get,
+        export_audit: spec.paths["/api/audits/{id}/export.json"].get
       }
 
       assert Enum.sort(Map.keys(operations)) == Enum.sort(ErrorCodes.operations())

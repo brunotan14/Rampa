@@ -1,0 +1,687 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RampaReportExport",
+  "description": "Relatório completo de uma auditoria do Rampa exportado em JSON (RF-RA016), versão 1 do formato. Fonte canônica única da estrutura: o backend gera o documento a partir deste schema e o serve, sem mudança, em `GET /api/exports/schemas/1.json`. Chaves em inglês, textos localizados em português do Brasil. `null` quer dizer informação indisponível e é diferente de zero e de lista vazia. A pontuação e os totais são indicadores: a verificação automática não garante conformidade e não substitui a avaliação com pessoas e tecnologias assistivas.",
+  "$comment": "Autocontido: só `$ref` internos (`#/definitions/...`). Todo objeto tem `additionalProperties: false`. Acrescentar campo obrigatório, remover campo, trocar tipo ou significado, ou aceitar um valor novo num `enum` é mudança incompatível e publica outra versão (`report-v2.schema.json`, `schema_version` \"2\"). Mudou este arquivo: rode os testes de `Rampa.Audits.ExportSchema` e confira `RampaWeb.ExportController`.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "exported_at",
+    "locale",
+    "disclaimer",
+    "score_label",
+    "audit",
+    "pages",
+    "findings",
+    "rule_occurrences",
+    "criteria",
+    "catalogs"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "description": "Versão do formato deste documento. Independente das versões de conteúdo dos catálogos (`catalogs`).",
+      "const": "1"
+    },
+    "exported_at": {
+      "description": "Quando o documento foi gerado (ISO 8601, UTC).",
+      "$ref": "#/definitions/UtcDateTime"
+    },
+    "locale": {
+      "description": "Idioma dos textos localizados (`display`, `criteria`, mensagens de erro).",
+      "const": "pt-BR"
+    },
+    "disclaimer": {
+      "description": "Aviso fixo do RF-RA005 sobre os limites da verificação automática.",
+      "$ref": "#/definitions/Text"
+    },
+    "score_label": {
+      "description": "Rótulo da pontuação (PRD §10.6): o que `audit.score` significa. Nunca \"nota de acessibilidade\" nem \"conformidade\".",
+      "$ref": "#/definitions/Text"
+    },
+    "audit": { "$ref": "#/definitions/Audit" },
+    "pages": {
+      "description": "Todas as páginas da auditoria, inclusive as sem achados e as que falharam, na ordem em que entraram.",
+      "type": "array",
+      "maxItems": 25,
+      "items": { "$ref": "#/definitions/Page" }
+    },
+    "findings": {
+      "description": "Todos os achados gravados da auditoria, uma vez cada, na ordem de gravação (`inserted_at`, depois `id`), sem filtro nem paginação. Inclui os que pedem revisão manual.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/Finding" }
+    },
+    "rule_occurrences": {
+      "description": "Ocorrências por regra, agrupadas por (`rule_id`, `source`, `needs_review`, `page_id`): a mesma contagem do relatório. Somando os grupos com o mesmo `rule_id`, `source` e `needs_review` de um achado, saem as ocorrências na página, na auditoria e nas outras páginas.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/RuleOccurrence" }
+    },
+    "criteria": {
+      "description": "Critérios WCAG do catálogo citados pelas páginas e pelos achados, um por `id`, em ordem numérica. Número fora do catálogo (ex.: 4.1.1, removido na WCAG 2.2) não entra aqui e continua só como número em `wcag_criteria`.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/Criterion" }
+    },
+    "catalogs": { "$ref": "#/definitions/Catalogs" }
+  },
+  "definitions": {
+    "Uuid": {
+      "description": "UUID na forma canônica (minúsculas, com hífens).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "UtcDateTime": {
+      "description": "Data e hora ISO 8601 em UTC (sufixo `Z`).",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "NullableUtcDateTime": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/UtcDateTime" }]
+    },
+    "Text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "NullableText": {
+      "type": ["string", "null"]
+    },
+    "Count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "PositiveCount": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "Severity": {
+      "description": "Severidade com os nomes do axe.",
+      "type": "string",
+      "enum": ["critical", "serious", "moderate", "minor"]
+    },
+    "Source": {
+      "description": "Quem apontou o achado: o axe, a IA ou uma heurística do Rampa.",
+      "type": "string",
+      "enum": ["axe", "ai", "heuristic"]
+    },
+    "RuleId": {
+      "description": "Identificador da regra, ex.: \"image-alt\".",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "WcagReference": {
+      "description": "Número de critério WCAG como o achado o guarda, ex.: \"1.4.3\". Pode estar fora do catálogo (`criteria`).",
+      "type": "string",
+      "pattern": "^[0-9]\\.[0-9]\\.[0-9]+$",
+      "maxLength": 64
+    },
+    "WcagReferences": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/WcagReference" }
+    },
+    "PageUrl": {
+      "description": "URL pedida, já normalizada.",
+      "type": "string",
+      "pattern": "^https?://",
+      "maxLength": 2048
+    },
+    "HttpStatus": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599
+    },
+    "SeverityTotals": {
+      "description": "Achados por severidade.",
+      "type": "object",
+      "required": ["critical", "serious", "moderate", "minor"],
+      "additionalProperties": false,
+      "properties": {
+        "critical": { "$ref": "#/definitions/Count" },
+        "serious": { "$ref": "#/definitions/Count" },
+        "moderate": { "$ref": "#/definitions/Count" },
+        "minor": { "$ref": "#/definitions/Count" }
+      }
+    },
+    "PublicError": {
+      "description": "Erro público da auditoria ou da página, com a mensagem pronta em português. `http_status` só aparece quando o site respondeu com erro HTTP (RF-RA029); a mensagem já o cita.",
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Código estável do erro (o mesmo de `GET /api/audits/:id`). Conjunto aberto: novos códigos podem surgir sem mudar a versão do formato.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "maxLength": 64
+        },
+        "message": { "$ref": "#/definitions/Text" },
+        "http_status": {
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 599
+        }
+      }
+    },
+    "NullablePublicError": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/PublicError" }]
+    },
+    "RuleTitle": {
+      "description": "Título pronto para exibir: o do catálogo em português para regra do axe conhecida; senão o `help` original (com `lang` \"en\" quando é texto do axe); senão \"Regra <id>\".",
+      "type": "object",
+      "required": ["text", "lang"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "$ref": "#/definitions/Text" },
+        "lang": {
+          "description": "Idioma do texto quando não é português; `null` quando é português.",
+          "enum": ["en", null]
+        }
+      }
+    },
+    "FixGuidance": {
+      "description": "\"Como corrigir\": a orientação do próprio achado tem precedência; senão a do catálogo para regra do axe conhecida.",
+      "type": "object",
+      "required": ["text", "review"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "$ref": "#/definitions/Text" },
+        "review": {
+          "description": "Verdadeiro para ocorrência do axe que pede revisão (`needs_review`): a orientação vale se a pessoa confirmar o problema.",
+          "type": "boolean"
+        }
+      }
+    },
+    "WhoIsAffectedFinding": {
+      "description": "Texto do próprio achado.",
+      "type": "object",
+      "required": ["kind", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "finding" },
+        "text": { "$ref": "#/definitions/Text" }
+      }
+    },
+    "WhoIsAffectedCriteria": {
+      "description": "Textos dos critérios conhecidos do achado, em ordem numérica.",
+      "type": "object",
+      "required": ["kind", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "criteria" },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/definitions/CriterionId" },
+              "label": {
+                "description": "Número e título do critério, ex.: \"1.1.1 Conteúdo Não Textual\".",
+                "$ref": "#/definitions/Text"
+              },
+              "text": { "$ref": "#/definitions/Text" }
+            }
+          }
+        }
+      }
+    },
+    "FindingDisplay": {
+      "description": "Apresentação localizada do achado, com a mesma precedência do relatório na interface (PRD §15). Os campos originais do achado continuam preservados fora daqui.",
+      "type": "object",
+      "required": ["title", "how_to_fix", "who_is_affected"],
+      "additionalProperties": false,
+      "properties": {
+        "title": { "$ref": "#/definitions/RuleTitle" },
+        "how_to_fix": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/FixGuidance" }]
+        },
+        "who_is_affected": {
+          "description": "\"Quem é afetado\": texto do próprio achado; senão os textos dos critérios conhecidos; senão `null` (seção omitida).",
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/definitions/WhoIsAffectedFinding" },
+            { "$ref": "#/definitions/WhoIsAffectedCriteria" }
+          ]
+        }
+      }
+    },
+    "TopIssue": {
+      "description": "Uma das regras mais frequentes entre os achados confirmados, como no resumo. `sample_finding_id` aponta para um achado de `findings`.",
+      "type": "object",
+      "required": [
+        "rule_id",
+        "help",
+        "wcag_criteria",
+        "severity",
+        "pages_affected",
+        "occurrences",
+        "sample_finding_id",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": { "$ref": "#/definitions/RuleId" },
+        "help": { "$ref": "#/definitions/NullableText" },
+        "wcag_criteria": { "$ref": "#/definitions/WcagReferences" },
+        "severity": { "$ref": "#/definitions/Severity" },
+        "pages_affected": { "$ref": "#/definitions/PositiveCount" },
+        "occurrences": { "$ref": "#/definitions/PositiveCount" },
+        "sample_finding_id": { "$ref": "#/definitions/Uuid" },
+        "source": { "$ref": "#/definitions/Source" }
+      }
+    },
+    "Audit": {
+      "description": "Resumo público da auditoria, o mesmo de `GET /api/audits/:id`. Só auditorias concluídas são exportadas. `pages_found`, `pages_scanned` e `pages_failed` dão a cobertura efetiva.",
+      "type": "object",
+      "required": [
+        "id",
+        "revision",
+        "status",
+        "start_url",
+        "page_limit",
+        "pages_found",
+        "pages_scanned",
+        "pages_failed",
+        "score",
+        "totals_by_severity",
+        "needs_review_by_severity",
+        "needs_review_count",
+        "login_wall_pages",
+        "top_issues",
+        "error",
+        "started_at",
+        "finished_at",
+        "inserted_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "revision": {
+          "description": "Versão do andamento da auditoria no instante da leitura.",
+          "$ref": "#/definitions/Count"
+        },
+        "status": { "const": "completed" },
+        "start_url": { "$ref": "#/definitions/PageUrl" },
+        "page_limit": { "type": "integer", "minimum": 1, "maximum": 25 },
+        "pages_found": { "$ref": "#/definitions/Count" },
+        "pages_scanned": { "$ref": "#/definitions/Count" },
+        "pages_failed": { "$ref": "#/definitions/Count" },
+        "score": {
+          "description": "Indicador de problemas encontrados automaticamente (PRD §10.6), de 0 a 100. `null` quando indisponível: nenhuma página analisada com sucesso ou relatório concluído antes da pontuação existir.",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "totals_by_severity": {
+          "description": "Achados confirmados (`needs_review` falso) por severidade.",
+          "$ref": "#/definitions/SeverityTotals"
+        },
+        "needs_review_by_severity": {
+          "description": "Achados que pedem confirmação manual por severidade. Não somam com `totals_by_severity` nem entram na pontuação.",
+          "$ref": "#/definitions/SeverityTotals"
+        },
+        "needs_review_count": { "$ref": "#/definitions/Count" },
+        "login_wall_pages": {
+          "description": "Páginas que pedem login (RF-RA028).",
+          "$ref": "#/definitions/Count"
+        },
+        "top_issues": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "$ref": "#/definitions/TopIssue" }
+        },
+        "error": { "$ref": "#/definitions/NullablePublicError" },
+        "started_at": { "$ref": "#/definitions/NullableUtcDateTime" },
+        "finished_at": { "$ref": "#/definitions/UtcDateTime" },
+        "inserted_at": { "$ref": "#/definitions/UtcDateTime" }
+      }
+    },
+    "PassedRule": {
+      "description": "Regra do axe em que nenhum elemento verificado falhou na página (RF-RA017). Não afirma nada sobre a página como um todo.",
+      "type": "object",
+      "required": ["rule_id", "wcag_criteria", "help", "nodes_total", "display"],
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": { "$ref": "#/definitions/RuleId" },
+        "wcag_criteria": { "$ref": "#/definitions/WcagReferences" },
+        "help": {
+          "description": "Resumo original da regra, do axe (em inglês).",
+          "type": "string",
+          "maxLength": 512
+        },
+        "nodes_total": { "$ref": "#/definitions/Count" },
+        "display": {
+          "type": "object",
+          "required": ["title"],
+          "additionalProperties": false,
+          "properties": {
+            "title": { "$ref": "#/definitions/RuleTitle" }
+          }
+        }
+      }
+    },
+    "Page": {
+      "description": "Uma página da auditoria, com os campos públicos de `GET /api/audits/:id/pages/:page_id`.",
+      "type": "object",
+      "required": [
+        "id",
+        "url",
+        "final_url",
+        "title",
+        "status",
+        "http_status",
+        "error",
+        "login_wall",
+        "scanned_at",
+        "axe_version",
+        "counts_by_severity",
+        "needs_review_count",
+        "passed_count",
+        "passed_rules"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "url": { "$ref": "#/definitions/PageUrl" },
+        "final_url": {
+          "description": "URL analisada, depois dos redirecionamentos.",
+          "type": ["string", "null"],
+          "maxLength": 8192
+        },
+        "title": {
+          "type": ["string", "null"],
+          "maxLength": 512
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "scanning", "analyzing", "done", "failed"]
+        },
+        "http_status": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/HttpStatus" }]
+        },
+        "error": { "$ref": "#/definitions/NullablePublicError" },
+        "login_wall": {
+          "description": "A página pede login (RF-RA028); `null` quando o Rampa não sabe.",
+          "type": ["boolean", "null"]
+        },
+        "scanned_at": { "$ref": "#/definitions/NullableUtcDateTime" },
+        "axe_version": {
+          "type": ["string", "null"],
+          "maxLength": 32
+        },
+        "counts_by_severity": {
+          "description": "Achados confirmados da página por severidade.",
+          "$ref": "#/definitions/SeverityTotals"
+        },
+        "needs_review_count": { "$ref": "#/definitions/Count" },
+        "passed_count": {
+          "description": "Quantas regras aprovadas; `null` quando não foram coletadas.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "passed_rules": {
+          "description": "Regras aprovadas, na ordem do axe. `null` quando não foram coletadas (página que falhou ou varrida antes do RF-RA017); `[]` quando nenhuma passou.",
+          "type": ["array", "null"],
+          "maxItems": 100,
+          "items": { "$ref": "#/definitions/PassedRule" }
+        }
+      }
+    },
+    "Finding": {
+      "description": "Um achado com os campos públicos do detalhe (RF-RA007). Achado de IA ou de heurística, e ocorrência do axe que pede revisão, tem `needs_review` verdadeiro: é sugestão a confirmar.",
+      "type": "object",
+      "required": [
+        "id",
+        "page_id",
+        "source",
+        "rule_id",
+        "help",
+        "help_url",
+        "wcag_criteria",
+        "severity",
+        "needs_review",
+        "confidence",
+        "selector",
+        "html_snippet",
+        "message",
+        "nodes_total",
+        "who_is_affected",
+        "how_to_fix",
+        "ai_reason",
+        "ai_suggestion",
+        "ai_model",
+        "prompt_version",
+        "axe_version",
+        "inserted_at",
+        "display"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "page_id": {
+          "description": "A página do achado, em `pages`.",
+          "$ref": "#/definitions/Uuid"
+        },
+        "source": { "$ref": "#/definitions/Source" },
+        "rule_id": { "$ref": "#/definitions/RuleId" },
+        "help": {
+          "description": "Resumo original da regra, do axe (em inglês).",
+          "type": ["string", "null"],
+          "maxLength": 1024
+        },
+        "help_url": {
+          "description": "Documentação da regra no site do axe; `null` fora dele.",
+          "type": ["string", "null"],
+          "pattern": "^https://dequeuniversity\\.com/[!-~]*$",
+          "maxLength": 2048
+        },
+        "wcag_criteria": { "$ref": "#/definitions/WcagReferences" },
+        "severity": { "$ref": "#/definitions/Severity" },
+        "needs_review": {
+          "description": "Verdadeiro para sugestões que pedem confirmação manual.",
+          "type": "boolean"
+        },
+        "confidence": {
+          "description": "Confiança da IA ou da heurística; `null` para o axe.",
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "selector": { "$ref": "#/definitions/NullableText" },
+        "html_snippet": {
+          "description": "Trecho do HTML do elemento, como texto, com até 2 KB (2.048 bytes em UTF-8; o limite em caracteres abaixo é o teto que o JSON Schema expressa).",
+          "type": ["string", "null"],
+          "maxLength": 2048
+        },
+        "message": {
+          "description": "Diagnóstico original (do axe, em inglês, ou da análise que gerou o achado).",
+          "$ref": "#/definitions/NullableText"
+        },
+        "nodes_total": {
+          "description": "Elementos afetados pela regra na página, segundo o axe.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "who_is_affected": {
+          "description": "Texto próprio do achado (análises de IA e heurística); o texto resolvido está em `display.who_is_affected`.",
+          "$ref": "#/definitions/NullableText"
+        },
+        "how_to_fix": {
+          "description": "Orientação própria do achado; a orientação resolvida está em `display.how_to_fix`.",
+          "$ref": "#/definitions/NullableText"
+        },
+        "ai_reason": { "$ref": "#/definitions/NullableText" },
+        "ai_suggestion": { "$ref": "#/definitions/NullableText" },
+        "ai_model": { "$ref": "#/definitions/NullableText" },
+        "prompt_version": { "$ref": "#/definitions/NullableText" },
+        "axe_version": {
+          "description": "Versão do axe que gerou o achado; `null` para IA e heurística.",
+          "type": ["string", "null"],
+          "maxLength": 32
+        },
+        "inserted_at": { "$ref": "#/definitions/UtcDateTime" },
+        "display": { "$ref": "#/definitions/FindingDisplay" }
+      }
+    },
+    "RuleOccurrence": {
+      "description": "Um grupo de ocorrências. `occurrences` é o maior entre os achados gravados (`findings`) e o total de elementos que o axe informou (o scanner grava no máximo 20 por regra).",
+      "type": "object",
+      "required": [
+        "page_id",
+        "rule_id",
+        "source",
+        "needs_review",
+        "severity",
+        "findings",
+        "occurrences"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "page_id": { "$ref": "#/definitions/Uuid" },
+        "rule_id": { "$ref": "#/definitions/RuleId" },
+        "source": { "$ref": "#/definitions/Source" },
+        "needs_review": { "type": "boolean" },
+        "severity": {
+          "description": "A mais grave entre os achados do grupo.",
+          "$ref": "#/definitions/Severity"
+        },
+        "findings": { "$ref": "#/definitions/PositiveCount" },
+        "occurrences": { "$ref": "#/definitions/PositiveCount" }
+      }
+    },
+    "CriterionId": {
+      "description": "Número de um critério do catálogo, ex.: \"1.4.3\".",
+      "type": "string",
+      "pattern": "^[1-4]\\.\\d{1,2}\\.\\d{1,2}$"
+    },
+    "Criterion": {
+      "description": "Um critério de sucesso da WCAG 2.2 com o conteúdo do catálogo do Rampa e as recomendações do eMAG 3.1 que o citam. O achado é relacionado ao critério; o relatório nunca diz que a página cumpre ou falha nele.",
+      "type": "object",
+      "required": ["id", "level", "since", "title", "summary", "who_is_affected", "url", "emag"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/definitions/CriterionId" },
+        "level": { "type": "string", "enum": ["A", "AA", "AAA"] },
+        "since": {
+          "description": "Versão da WCAG em que o critério surgiu.",
+          "type": "string",
+          "enum": ["2.0", "2.1", "2.2"]
+        },
+        "title": {
+          "description": "Título da Tradução Autorizada da WCAG 2.2 para o português do Brasil.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "description": "O que o critério pede, em linguagem simples.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "who_is_affected": {
+          "description": "Quem é afetado e o que acontece.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "url": {
+          "description": "O critério na tradução autorizada da W3C.",
+          "type": "string",
+          "pattern": "^https://",
+          "maxLength": 200
+        },
+        "emag": {
+          "description": "Recomendações do eMAG 3.1 que citam o critério, em ordem numérica; vazio quando nenhuma cita.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[1-6]\\.\\d{1,2}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          }
+        }
+      }
+    },
+    "ContentSource": {
+      "description": "Fonte de uma parte do conteúdo, para a atribuição.",
+      "type": "object",
+      "required": ["name", "url", "license"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/definitions/Text" },
+        "url": { "type": "string", "pattern": "^https://" },
+        "license": { "$ref": "#/definitions/Text" }
+      }
+    },
+    "ContentVersion": {
+      "description": "Versão do conteúdo do catálogo: muda quando um texto, link ou correspondência muda.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "Catalogs": {
+      "description": "Versões e atribuição dos catálogos usados nos textos localizados deste documento.",
+      "type": "object",
+      "required": ["wcag", "axe_messages"],
+      "additionalProperties": false,
+      "properties": {
+        "wcag": {
+          "description": "Critérios WCAG em português e correspondência com o eMAG 3.1.",
+          "type": "object",
+          "required": ["content_version", "sources"],
+          "additionalProperties": false,
+          "properties": {
+            "content_version": { "$ref": "#/definitions/ContentVersion" },
+            "sources": {
+              "type": "object",
+              "required": ["wcag", "emag"],
+              "additionalProperties": false,
+              "properties": {
+                "wcag": { "$ref": "#/definitions/ContentSource" },
+                "emag": { "$ref": "#/definitions/ContentSource" }
+              }
+            }
+          }
+        },
+        "axe_messages": {
+          "description": "Títulos e orientações das regras do axe em português.",
+          "type": "object",
+          "required": ["content_version", "editorial_version", "source"],
+          "additionalProperties": false,
+          "properties": {
+            "content_version": { "$ref": "#/definitions/ContentVersion" },
+            "editorial_version": {
+              "description": "Data da última revisão editorial.",
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}(\\.[1-9]\\d*)?$"
+            },
+            "source": {
+              "description": "Base editorial: o locale do axe-core de onde os textos partiram.",
+              "type": "object",
+              "required": ["package", "version", "locale", "license"],
+              "additionalProperties": false,
+              "properties": {
+                "package": { "$ref": "#/definitions/Text" },
+                "version": { "$ref": "#/definitions/Text" },
+                "locale": { "$ref": "#/definitions/Text" },
+                "license": { "$ref": "#/definitions/Text" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

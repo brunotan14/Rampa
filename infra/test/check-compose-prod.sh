@@ -14,6 +14,8 @@
 #   * limites de memória (soma ≤ 2,5 GiB, sem swap além do limite), CPU do scanner,
 #     `oom_score_adj` (banco por último), endurecimento (`cap_drop`, `read_only`,
 #     `no-new-privileges`, `pids_limit`, `restart`) em todos;
+#   * o volume da exportação em JSON (`rampa_exports`, RF-RA016) montado só no app, em
+#     `/app/exports`, que é o `EXPORT_DIR` (o resto do sistema de arquivos continua `read_only`);
 #   * variável obrigatória faltando (PHX_HOST, segredos, Traefik, TRUSTED_PROXIES) impede o
 #     `config`.
 set -euo pipefail
@@ -61,7 +63,9 @@ expect() {
 expect "projeto rampa" '.name == "rampa"'
 expect "x-bootstrap-version do deploy.sh" \
   "(.\"x-bootstrap-version\" | tostring) == \"$(sed -nE 's/^readonly BOOTSTRAP_VERSION=([0-9]+)$/\1/p' infra/deploy.sh)\""
-expect "volumes com nome fixo" '.volumes.pgdata.name == "rampa_pgdata" and .volumes.crops.name == "rampa_crops"'
+expect "volumes com nome fixo" '.volumes.pgdata.name == "rampa_pgdata" and .volumes.crops.name == "rampa_crops" and .volumes.exports.name == "rampa_exports"'
+expect "volume da exportação só no app, em /app/exports, que é o EXPORT_DIR" \
+  '([.services.app.volumes[] | select(.source == "exports" and .target == "/app/exports" and .type == "volume" and (.read_only // false) == false)] | length) == 1 and .services.app.environment.EXPORT_DIR == "/app/exports" and ([.services.postgres, .services.scanner | (.volumes // [])[] | select(.source == "exports")] | length) == 0'
 expect "redes com nome fixo" '[.networks[] | .name | startswith("rampa_")] | all'
 expect "os três serviços, e só eles" '(.services | keys) == ["app", "postgres", "scanner"]'
 expect "nenhum serviço publica porta" '[.services[] | .ports == null] | all'

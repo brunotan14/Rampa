@@ -173,6 +173,26 @@ defmodule RampaWeb.ErrorMessages do
     )
   end
 
+  ## Exportação do relatório (RF-RA016)
+
+  def message("export_not_ready", _bindings) do
+    dgettext(
+      "errors",
+      "O relatório completo só pode ser exportado quando a auditoria termina com resultado. " <>
+        "Se ela ainda está em andamento, aguarde a conclusão; se foi interrompida ou " <>
+        "cancelada, audite de novo."
+    )
+  end
+
+  # design/04-conteudo.md, "Exportação falhou".
+  def message("export_unavailable", _bindings) do
+    dgettext(
+      "errors",
+      "Não conseguimos gerar o arquivo JSON agora. Seu relatório continua salvo. Tente de " <>
+        "novo em alguns minutos."
+    )
+  end
+
   ## Canal `audit:<id>` (RF-RA004)
 
   def message("channel_limit_reached", _bindings) do
