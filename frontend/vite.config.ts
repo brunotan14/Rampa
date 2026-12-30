@@ -17,5 +17,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./test/setup.ts"],
     css: false,
+    // Spies e globais trocados por um teste nunca vazam para o seguinte.
+    restoreMocks: true,
+    unstubGlobals: true,
   },
 });

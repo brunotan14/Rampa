@@ -13,6 +13,7 @@
 !shared/export/
 !frontend/
 !infra/docker-compose.prod.yml
+!infra/deploy.sh
 
 # O build do frontend é feito dentro da imagem (etapa `frontend`): nada do build local.
 backend/priv/static/

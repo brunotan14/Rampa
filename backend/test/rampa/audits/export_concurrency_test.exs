@@ -584,4 +584,39 @@ defmodule Rampa.Audits.ExportConcurrencyTest do
       assert_raise RuntimeError, fn -> assert_released() end
     end
   end
+
+  describe "isolamento do probe entre testes" do
+    # Outro teste (outro arquivo) que termina enquanto este gerador ainda não chegou ao marco
+    # restaura `config :rampa, :export` e apaga o probe global. O probe lido pelo dono, no começo
+    # da exportação, tem de continuar valendo para o gerador.
+    test "o probe chega ao gerador mesmo que a config global seja restaurada antes do marco" do
+      data = seed("probe-isolado")
+      test = self()
+
+      # Segura o gerador antes do marco, na consulta de espaço.
+      put_export_config(disk: DiskMock, reserve_bytes: 0)
+
+      expect(DiskMock, :free_bytes, fn _dir ->
+        send(test, {:gerador_parado, self()})
+
+        receive do
+          :seguir -> {:ok, 1_000_000_000_000}
+        end
+      end)
+
+      stub(DiskMock, :free_bytes, fn _dir -> {:ok, 1_000_000_000_000} end)
+
+      block_at({:snapshot, data.audit.id})
+      export = start_export(data.audit.id)
+      assert_receive {:gerador_parado, generator}, 5_000
+
+      # O `on_exit` de outro teste: restaura a config original e apaga o probe.
+      put_export_config(probe: nil)
+
+      send(generator, :seguir)
+      assert_receive {:probe, _, ^generator}, 5_000
+      send(generator, :continue)
+      assert {:ok, _} = Task.await(export, 10_000)
+    end
+  end
 end

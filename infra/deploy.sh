@@ -3,8 +3,13 @@
 # `/opt/rampa/deploy.sh` (dono `deploy`, 750); o GitHub Actions o chama pelo SSH do usuário
 # `deploy`, cujo comando forçado só aceita `deploy <sha de 40 hex>` e faz
 # `exec /opt/rampa/deploy.sh <sha>`. Este script é o "bootstrap": o Compose de produção viaja
-# dentro da imagem do app (`/app/deploy/docker-compose.prod.yml`) e é extraído a cada deploy, então
-# só uma mudança AQUI pede reinstalação (e sobe o `x-bootstrap-version` do Compose junto).
+# dentro da imagem do app (`/app/deploy/docker-compose.prod.yml`) e é extraído a cada deploy.
+#
+# O bootstrap se atualiza sozinho: a imagem do app traz também a cópia deste script
+# (`/app/deploy/deploy.sh`), na versão que sabe ler o Compose que vem junto. Quando o Compose é de
+# uma versão que este script não conhece, ele se reinstala a partir da imagem e segue com a versão
+# nova — sem pedir a mão e sem SSH livre na VPS. Só uma mudança no **contrato** entre o script e o
+# Compose (uma versão que ninguém conhece) exige reinstalação à mão.
 #
 #   /opt/rampa/deploy.sh <sha>
 #
@@ -57,9 +62,14 @@ readonly SUPPORTED_COMPOSE_VERSIONS="1 2"
 readonly EXPORTS_VOLUME=rampa_exports
 readonly DEFAULT_REGISTRY=ghcr.io/brunotan14
 readonly COMPOSE_IN_IMAGE=/app/deploy/docker-compose.prod.yml
+# A cópia deste script na imagem do app: a versão que sabe ler o Compose que vem junto.
+readonly SELF_IN_IMAGE=/app/deploy/deploy.sh
 readonly KEEP_RELEASES=3
 
 RAMPA_DIR=${RAMPA_DIR:-/opt/rampa}
+# O caminho deste script na VPS: é o que a reinstalação sobrescreve (o bootstrap se atualiza
+# a partir da cópia que viaja na imagem do app).
+SELF_PATH=${SELF_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")}
 ENV_FILE=$RAMPA_DIR/.env
 RELEASES=$RAMPA_DIR/releases
 LOG_FILE=$RAMPA_DIR/deploy.log
@@ -138,6 +148,15 @@ pull() {
   return 1
 }
 
+# Instala a cópia nova do bootstrap no lugar deste script, com o dono certo. O dono do script
+# é o usuário `deploy`, que não precisa de root para reescrever o próprio arquivo.
+install_bootstrap() {
+  local source=$1 target=$SELF_PATH tmp
+  tmp="$target.novo.$$"
+  install -m 750 -o "$(id -un)" -g "$(id -gn)" "$source" "$tmp" || return 1
+  mv -f "$tmp" "$target" || { rm -f "$tmp"; return 1; }
+}
+
 # Baixa as imagens e extrai o Compose da imagem do app para a pasta da release.
 prepare() {
   local dir=$RELEASES/$SHA cid
@@ -152,12 +171,31 @@ prepare() {
     docker rm "$cid" >/dev/null || true
     return 1
   fi
+  # A cópia de si mesmo na imagem: a versão que sabe ler o Compose que vem junto.
+  local self_tmp=""
+  if docker cp "$cid:$SELF_IN_IMAGE" "$dir/deploy.sh.tmp" 2>/dev/null; then
+    self_tmp="$dir/deploy.sh.tmp"
+  else
+    log "AVISO: a imagem não traz o deploy.sh ($SELF_IN_IMAGE); o bootstrap não se atualiza sozinho"
+  fi
   docker rm "$cid" >/dev/null || true
   mv -f "$dir/docker-compose.prod.yml.tmp" "$dir/docker-compose.prod.yml"
 
   local version
   version=$(sed -nE 's/^x-bootstrap-version: ([0-9]+)$/\1/p' "$dir/docker-compose.prod.yml")
   if [[ " $SUPPORTED_COMPOSE_VERSIONS " != *" ${version:-?} "* ]]; then
+    # O Compose é de uma versão que este script não conhece. A imagem traz a versão que
+    # conhece: reinstala-se a partir dela e segue com o script novo.
+    if [ -n "$self_tmp" ]; then
+      log "O Compose da imagem é da versão ${version:-desconhecida} e este deploy.sh (versão $BOOTSTRAP_VERSION) só sobe as versões $SUPPORTED_COMPOSE_VERSIONS: atualizando o bootstrap a partir da imagem"
+      if install_bootstrap "$self_tmp"; then
+        log "Bootstrap atualizado; seguindo com a versão nova"
+        # A trava (fd 9) é deste processo: solta antes de o novo script pegá-la, senão o
+        # próximo processo falha esperando um lock que só este segura.
+        exec 9>&-
+        exec "$SELF_PATH" "$SHA"
+      fi
+    fi
     log "ERRO: o Compose da imagem é da versão ${version:-desconhecida}, e este deploy.sh (versão $BOOTSTRAP_VERSION) sobe só as versões $SUPPORTED_COMPOSE_VERSIONS; reinstale o infra/deploy.sh desta versão"
     return 1
   fi

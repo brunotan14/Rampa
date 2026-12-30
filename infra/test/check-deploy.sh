@@ -54,7 +54,15 @@ case $1 in
     exit 0
     ;;
   create) echo cid-falso ;;
-  cp) cp "$FAKE_COMPOSE" "$3" ;;
+  cp)
+    # `docker cp <cid>:<origem> <destino>`: entrega o Compose ou a cópia de si mesmo do bootstrap,
+    # conforme o nome do destino. A cópia do bootstrap vem de $FAKE_SELF (o script novo, com a
+    # versão que sabe ler o Compose da imagem).
+    case $3 in
+      *deploy.sh*) cp "${FAKE_SELF:-$REPO/infra/deploy.sh}" "$3" ;;
+      *) cp "$FAKE_COMPOSE" "$3" ;;
+    esac
+    ;;
   volume)
     case $2 in
       inspect) [ "${FAKE_EXPORTS_VOLUME:-1}" = 1 ] ;;
@@ -113,9 +121,15 @@ fresh() {
 }
 
 # `deploy <sha>`: roda o deploy.sh e guarda o código de saída em $STATUS.
+#
+# O `SELF_PATH` aponta para uma cópia do script na pasta do caso: é o arquivo que a reinstalação
+# sobrescreve (o bootstrap se atualiza a partir da cópia da imagem), e o script do repositório
+# não pode ser tocado pelo teste.
 deploy() {
   STATUS=0
-  "$REPO/infra/deploy.sh" "$@" >"$DIR/out.txt" 2>&1 || STATUS=$?
+  cp "$REPO/infra/deploy.sh" "$DIR/deploy.sh"
+  chmod 755 "$DIR/deploy.sh"
+  SELF_PATH="$DIR/deploy.sh" "$DIR/deploy.sh" "$@" >"$DIR/out.txt" 2>&1 || STATUS=$?
 }
 
 check() {
@@ -216,6 +230,26 @@ sed 's/^x-bootstrap-version: 2$/x-bootstrap-version: 3/' "$REPO/infra/docker-com
 FAKE_COMPOSE=$DIR/outro.yml deploy "$SHA1"
 check "Compose de outra versão do bootstrap: recusa" bash -c "[ $STATUS -eq 1 ] && ! grep -qF ' compose ' '$FAKE_LOG'"
 check "Compose de outra versão do bootstrap: explica" said "reinstale o infra/deploy.sh"
+
+# Com a cópia nova do bootstrap na imagem (que conhece a versão 3), o script se reinstala a
+# partir dela e segue com o deploy: o bootstrap se atualiza sozinho, sem mão na VPS.
+fresh
+sed 's/^x-bootstrap-version: 2$/x-bootstrap-version: 3/' "$REPO/infra/docker-compose.prod.yml" >"$DIR/outro.yml"
+sed -e 's/^readonly BOOTSTRAP_VERSION=2$/readonly BOOTSTRAP_VERSION=3/' \
+  -e 's/^readonly SUPPORTED_COMPOSE_VERSIONS="1 2"$/readonly SUPPORTED_COMPOSE_VERSIONS="1 2 3"/' \
+  "$REPO/infra/deploy.sh" >"$DIR/deploy-v3.sh"
+chmod 755 "$DIR/deploy-v3.sh"
+FAKE_COMPOSE=$DIR/outro.yml FAKE_SELF=$DIR/deploy-v3.sh deploy "$SHA1"
+check "bootstrap novo na imagem: o deploy segue" status_is 0
+check "bootstrap novo na imagem: reinstala o script" bash -c "grep -qF 'BOOTSTRAP_VERSION=3' '$DIR/deploy.sh'"
+check "bootstrap novo na imagem: explica que atualizou" said "atualizando o bootstrap"
+check "bootstrap novo na imagem: sobe o Compose novo" bash -c "grep -qF ' compose ' '$FAKE_LOG'"
+
+# Sem a cópia nova na imagem (imagem antiga), o erro continua pedindo a reinstalação à mão.
+fresh
+sed 's/^x-bootstrap-version: 2$/x-bootstrap-version: 3/' "$REPO/infra/docker-compose.prod.yml" >"$DIR/outro.yml"
+FAKE_COMPOSE=$DIR/outro.yml FAKE_SELF=/dev/null deploy "$SHA1"
+check "bootstrap ausente na imagem: recusa como antes" bash -c "[ $STATUS -eq 1 ] && ! grep -qF ' compose ' '$FAKE_LOG'"
 
 fresh
 chmod 644 "$DIR/.env"

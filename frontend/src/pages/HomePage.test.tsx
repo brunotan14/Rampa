@@ -6,6 +6,7 @@ import { axeViolations, jsonResponse, renderRoute } from "../../test/render";
 import { ApiError } from "../api/client";
 import { formatFrom } from "../i18n";
 import { createAuditError } from "../startAudit";
+import { blockLocalStorage } from "../../test/storage";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -203,9 +204,7 @@ describe("HomePage: auditorias recentes (RF-RA018)", () => {
   });
 
   it("CA4.2: sem armazenamento local, a auditoria é criada normalmente, sem mensagem de erro", async () => {
-    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
-      throw new DOMException("bloqueado", "SecurityError");
-    });
+    blockLocalStorage();
     fetchMock.mockImplementation(async (_input, init) =>
       init?.method === "POST" ? jsonResponse({ id: AUDIT_ID }, { status: 202 }) : jsonResponse(auditSummary()),
     );
