@@ -1,0 +1,29 @@
+# Config do gitleaks (segunda camada do CI; a primeira é o secret scanning do GitHub).
+# Roda as regras padrão e allowlista só os 3 falsos positivos conhecidos (valores de dev/teste).
+# Escolha: allowlist aqui, e não `# gitleaks:allow` nas linhas, para não mexer nos arquivos
+# de código/script. Cada entrada exige caminho E valor (condition = "AND"): um segredo
+# diferente no mesmo arquivo continua sendo acusado.
+title = "Rampa"
+
+[extend]
+useDefault = true
+
+# Senha fictícia do teste do Compose de produção.
+[[allowlists]]
+description = "Senha fictícia em infra/test/check-compose-prod.sh"
+condition = "AND"
+paths = ['''^infra/test/check-compose-prod\.sh$''']
+regexes = ['''senhaficticia0123456789''']
+
+# secret_key_base padrão gerado pelo Phoenix para dev e test (não é de produção).
+[[allowlists]]
+description = "secret_key_base de teste em backend/config/test.exs"
+condition = "AND"
+paths = ['''^backend/config/test\.exs$''']
+regexes = ['''0GnKUYT79YTf1mKHSZR/7G5aq9\+1CSlDhs3p6zx23rLMX0vRsgk8ARDdtYQc6Hk5''']
+
+[[allowlists]]
+description = "secret_key_base de dev em backend/config/dev.exs"
+condition = "AND"
+paths = ['''^backend/config/dev\.exs$''']
+regexes = ['''LPQla16m8Ov7oC41KZm5YPnC0pIxwO8QD/JJnNrwDQB3eVQbSTGIzJO8OdAoOt\+l''']

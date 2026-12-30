@@ -227,3 +227,34 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
+
+  # Segunda camada contra vazamento de segredo: o GitHub já tem secret scanning e push
+  # protection; o gitleaks confere o histórico com as regras próprias dele (`.gitleaks.toml`
+  # allowlista só 3 falsos positivos de dev/teste). Sem action de terceiros: o binário oficial
+  # é baixado por versão fixa e conferido por sha256 (repositório público). Para atualizar,
+  # troque a versão e a soma de `gitleaks_<versão>_checksums.txt` da release.
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      # Histórico completo: o gitleaks varre os commits, não só a árvore.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Instalar o gitleaks (versão fixa, sha256 conferido)
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict -
+          mkdir -p "${RUNNER_TEMP}/gitleaks"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/gitleaks" gitleaks
+          echo "${RUNNER_TEMP}/gitleaks" >> "${GITHUB_PATH}"
+      - name: Varrer o histórico
+        run: gitleaks detect --no-banner --redact --config .gitleaks.toml
