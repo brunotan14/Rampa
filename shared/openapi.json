@@ -373,6 +373,70 @@
         "title": "DnsError",
         "type": "object"
       },
+      "ExportNotReady": {
+        "additionalProperties": false,
+        "description": "A auditoria não está concluída (`queued`, `running`, `failed` ou `cancelled`): o relatório completo só é exportado de uma auditoria `completed`.",
+        "properties": {
+          "error": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "description": "Código estável do erro, para o cliente decidir o que fazer.",
+                "enum": [
+                  "export_not_ready"
+                ],
+                "type": "string"
+              },
+              "message": {
+                "description": "Mensagem em português do Brasil, pronta para exibir.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ExportNotReady",
+        "type": "object"
+      },
+      "ExportUnavailable": {
+        "additionalProperties": false,
+        "description": "Não foi possível preparar o arquivo agora (outra exportação em andamento, falta de espaço ou preparação acima do prazo). Passageiro: dá para tentar de novo.",
+        "properties": {
+          "error": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "description": "Código estável do erro, para o cliente decidir o que fazer.",
+                "enum": [
+                  "export_unavailable"
+                ],
+                "type": "string"
+              },
+              "message": {
+                "description": "Mensagem em português do Brasil, pronta para exibir.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ExportUnavailable",
+        "type": "object"
+      },
       "Finding": {
         "additionalProperties": false,
         "description": "Um problema encontrado numa página.",
@@ -1236,6 +1300,16 @@
         "title": "RateLimitError",
         "type": "object"
       },
+      "ReportExport": {
+        "additionalProperties": true,
+        "description": "Relatório completo da auditoria (RF-RA016). A estrutura é definida só pelo JSON Schema publicado em `GET /api/exports/schemas/1.json` (draft-07, versão do formato em `schema_version`); esta especificação não a repete.",
+        "externalDocs": {
+          "description": "JSON Schema da versão 1 do relatório exportado.",
+          "url": "/api/exports/schemas/1.json"
+        },
+        "title": "ReportExport",
+        "type": "object"
+      },
       "SeverityTotals": {
         "additionalProperties": false,
         "description": "Achados confirmados (`needs_review = false`) por severidade, com os nomes do axe.",
@@ -1947,6 +2021,115 @@
         ]
       }
     },
+    "/api/audits/{id}/export.json": {
+      "get": {
+        "callbacks": {},
+        "description": "Relatório completo de uma auditoria concluída (RF-RA016): resumo, pontuação, cobertura, todas as páginas com as regras aprovadas e todos os achados, sem filtro nem paginação, com os textos em português e as referências WCAG/eMAG. Só dados públicos. O documento segue o JSON Schema de `externalDocs` (versão em `schema_version`). Os cabeçalhos de sucesso só saem com o arquivo completo pronto.",
+        "externalDocs": {
+          "description": "JSON Schema do documento (versão 1).",
+          "url": "/api/exports/schemas/1.json"
+        },
+        "operationId": "exportAudit",
+        "parameters": [
+          {
+            "description": "Id da auditoria (UUID na forma canônica).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportExport"
+                }
+              }
+            },
+            "description": "Relatório completo",
+            "headers": {
+              "Cache-Control": {
+                "description": "Sempre `no-store, no-transform`: nada em cache, e nenhum proxy comprime ou altera o corpo (o cliente confere o tamanho recebido com o `Content-Length`). Sem `Content-Encoding`.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-store, no-transform"
+                  ],
+                  "type": "string"
+                },
+                "style": "simple"
+              },
+              "Content-Disposition": {
+                "description": "Sempre `attachment; filename=\"rampa-auditoria-<uuid>.json\"`, com o id canônico da auditoria.",
+                "required": true,
+                "schema": {
+                  "pattern": "^attachment; filename=\"rampa-auditoria-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json\"$",
+                  "type": "string"
+                },
+                "style": "simple"
+              },
+              "Content-Length": {
+                "description": "Tamanho do documento completo, em bytes.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "style": "simple"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditNotFound"
+                }
+              }
+            },
+            "description": "Auditoria não encontrada"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportNotReady"
+                }
+              }
+            },
+            "description": "Auditoria não concluída"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "description": "Erro inesperado"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportUnavailable"
+                }
+              }
+            },
+            "description": "Exportação indisponível agora"
+          }
+        },
+        "summary": "Exporta o relatório completo em JSON",
+        "tags": [
+          "exportação"
+        ]
+      }
+    },
     "/api/axe/messages": {
       "get": {
         "callbacks": {},
@@ -1968,6 +2151,32 @@
         "summary": "Mensagens do axe em português",
         "tags": [
           "mensagens do axe"
+        ]
+      }
+    },
+    "/api/exports/schemas/1.json": {
+      "get": {
+        "callbacks": {},
+        "description": "JSON Schema draft-07, autocontido, da versão 1 do relatório exportado (`schema_version` \"1\"). Conteúdo fixo, igual para todas as auditorias.",
+        "operationId": "getReportExportSchema",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/schema+json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Documento JSON Schema (draft-07).",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "JSON Schema draft-07"
+          }
+        },
+        "summary": "JSON Schema do relatório exportado",
+        "tags": [
+          "exportação"
         ]
       }
     },

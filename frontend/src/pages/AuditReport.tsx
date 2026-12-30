@@ -5,14 +5,17 @@
 // A pontuação (§10.6, feature 004) é calculada e gravada pelo backend na conclusão da auditoria;
 // o indicador aparece com qualquer valor de 0 a 100 (zero é válido). `score: null` quer dizer
 // pontuação indisponível (relatório anterior à feature): nada de número nem anel.
-// Fora no M2: Exportar PDF, Compartilhar, variação desde a última auditoria, "Quem é impactado" e
-// "Conformidade" (dependem do M3 e de contas).
+// "Exportar JSON" (RF-RA016, M3) fica nas ações do resumo pronto: auditoria em andamento ou sem
+// resultado não mostra o botão.
+// Fora do MVP: Exportar PDF, Compartilhar, variação desde a última auditoria, "Quem é impactado"
+// e "Conformidade" (dependem de contas).
 import { useEffect, useId, useRef, useState, type Ref } from "react";
 import { useAxeMessages, useWcagCriteria } from "../api/hooks";
 import type { AuditSummary } from "../api/types";
 import { ruleTitle } from "../axeMessages";
 import { AuditAgainButton } from "../components/AuditAgainButton";
 import { Button } from "../components/Button";
+import { ExportJsonButton } from "../components/ExportJsonButton";
 import { FindingTitle } from "../components/FindingTitle";
 import { Link } from "../components/Link";
 import { Notice } from "../components/Notice";
@@ -82,6 +85,7 @@ export function AuditReport({ auditId, host, summary, error, fetching, refetch, 
         {ready ? (
           <div className="rp-actions">
             <AuditAgainButton startUrl={summary.start_url} pageLimit={summary.page_limit} variant="secondary" />
+            <ExportJsonButton auditId={auditId} />
             <Link href={pagesPath(auditId)} standalone>
               {t.report.summary.viewPages}
             </Link>

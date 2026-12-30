@@ -458,6 +458,17 @@ defmodule Rampa.Audits do
   defdelegate get_finding(audit_id, finding_id), to: Report
 
   @doc """
+  Exporta o relatório completo em JSON (RF-RA016): prepara o arquivo numa leitura consistente,
+  com a vaga única da instância, e chama `deliver` com `%{audit_id, path, size}` quando ele está
+  completo. Erros: `:audit_not_found`, `:export_not_ready`, `:export_unavailable`,
+  `:internal_error`. Ver `Rampa.Audits.Export`.
+  """
+  @spec export_report(String.t(), module(), (Rampa.Audits.Export.transfer() -> result)) ::
+          {:ok, result} | {:error, Rampa.Audits.Export.error()}
+        when result: term()
+  defdelegate export_report(audit_id, projector, deliver), to: Rampa.Audits.Export, as: :run
+
+  @doc """
   Andamento atual de uma auditoria, para o join do canal `audit:<id>` (RF-RA004): a
   `revision` e o `progress` absoluto (`Rampa.Audits.Events.progress/0`), lidos numa
   instrução só. UUID inválido ou inexistente: `{:error, :audit_not_found}`.

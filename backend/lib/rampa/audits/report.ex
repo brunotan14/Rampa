@@ -310,6 +310,24 @@ defmodule Rampa.Audits.Report do
   end
 
   @doc """
+  Todas as páginas da auditoria com as contagens e as regras aprovadas (`passed_rules`), na
+  ordem em que entraram, numa instrução só (exportação em JSON, RF-RA016). Sem a auditoria ou
+  sem página, `[]`: quem chama já conferiu a auditoria na mesma transação.
+  """
+  @spec export_pages(Ecto.UUID.t()) :: [page_summary()]
+  def export_pages(audit_id) do
+    Repo.all(
+      from p in Page,
+        left_join: c in subquery(FindingCounts.by_page(audit_id)),
+        on: c.page_id == p.id,
+        where: p.audit_id == ^audit_id,
+        order_by: [asc: p.inserted_at, asc: p.id],
+        select: {p, c, fragment("jsonb_array_length(?)", p.passed_rules)}
+    )
+    |> Enum.map(fn {page, counts, passed} -> page_summary(page, counts, passed) end)
+  end
+
+  @doc """
   Uma página da auditoria, com as contagens e as regras aprovadas (`passed_rules`).
   Auditoria inexistente: `{:error, :audit_not_found}`; página que não é dela:
   `{:error, :page_not_found}`.

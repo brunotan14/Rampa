@@ -21,6 +21,13 @@
 #      e sai com erro (o job do Actions fica vermelho). Sem versão anterior (primeiro
 #      deploy), só sai com erro.
 #
+# Volume da exportação em JSON (`rampa_exports`, RF-RA016, desde a versão 2): guarda só os
+# arquivos efêmeros de uma exportação em andamento, e o app novo apaga os órfãos ao subir. Uma
+# versão anterior do app não conhece o volume e nunca o limparia: depois de subir o app de um
+# Compose que não o declara (deploy de um sha antigo ou rollback para ele), com o app exportador
+# já parado, o volume é apagado inteiro. O próximo deploy de uma versão nova o cria de novo,
+# vazio, com o dono e a permissão da imagem.
+#
 # As migrations não voltam no rollback: toda migration precisa ser compatível com a versão
 # anterior do app (expandir antes, contrair num deploy seguinte).
 #
@@ -43,7 +50,11 @@ set -euo pipefail
 # continua gravando o arquivo.
 trap '' HUP PIPE
 
-readonly BOOTSTRAP_VERSION=1
+readonly BOOTSTRAP_VERSION=2
+# Versões do Compose que este script sabe subir: a dele e as anteriores (para voltar a um sha
+# antigo). A 1 não tem o volume `rampa_exports`.
+readonly SUPPORTED_COMPOSE_VERSIONS="1 2"
+readonly EXPORTS_VOLUME=rampa_exports
 readonly DEFAULT_REGISTRY=ghcr.io/brunotan14
 readonly COMPOSE_IN_IMAGE=/app/deploy/docker-compose.prod.yml
 readonly KEEP_RELEASES=3
@@ -144,9 +155,29 @@ prepare() {
   docker rm "$cid" >/dev/null || true
   mv -f "$dir/docker-compose.prod.yml.tmp" "$dir/docker-compose.prod.yml"
 
-  if ! grep -qx "x-bootstrap-version: $BOOTSTRAP_VERSION" "$dir/docker-compose.prod.yml"; then
-    log "ERRO: o Compose da imagem não é da versão $BOOTSTRAP_VERSION do deploy.sh; reinstale o infra/deploy.sh desta versão"
+  local version
+  version=$(sed -nE 's/^x-bootstrap-version: ([0-9]+)$/\1/p' "$dir/docker-compose.prod.yml")
+  if [[ " $SUPPORTED_COMPOSE_VERSIONS " != *" ${version:-?} "* ]]; then
+    log "ERRO: o Compose da imagem é da versão ${version:-desconhecida}, e este deploy.sh (versão $BOOTSTRAP_VERSION) sobe só as versões $SUPPORTED_COMPOSE_VERSIONS; reinstale o infra/deploy.sh desta versão"
     return 1
+  fi
+}
+
+# Depois de subir o app de `$1`: se o Compose dele não declara o volume da exportação, o app
+# exportador já foi trocado por um que não o conhece; apaga o volume (e os arquivos efêmeros
+# que tenham ficado nele). Falha aqui não desfaz a troca: só avisa.
+drop_unknown_exports_volume() {
+  local tag=$1
+  if grep -qE "^[[:space:]]+name: ${EXPORTS_VOLUME}[[:space:]]*$" "$RELEASES/$tag/docker-compose.prod.yml"; then
+    return 0
+  fi
+  if ! docker volume inspect "$EXPORTS_VOLUME" >/dev/null 2>&1; then
+    return 0
+  fi
+  if docker volume rm "$EXPORTS_VOLUME" >/dev/null; then
+    log "Volume $EXPORTS_VOLUME apagado: a versão $tag não o usa"
+  else
+    log "ERRO: não consegui apagar o volume $EXPORTS_VOLUME (a versão $tag não o usa); apague à mão: docker volume rm $EXPORTS_VOLUME"
   fi
 }
 
@@ -203,6 +234,7 @@ switch() {
   compose "$SHA" up -d --wait --wait-timeout 180 scanner || return 1
   log "App"
   compose "$SHA" up -d --wait --wait-timeout 180 app || return 1
+  drop_unknown_exports_volume "$SHA"
   check_traefik "$wait" || return 1
 }
 
@@ -217,6 +249,7 @@ rollback() {
   fi
   log "Rollback: voltando para $CURRENT, com o Compose e a etiqueta dela"
   compose "$CURRENT" up -d --wait --wait-timeout 300 --remove-orphans || return 1
+  drop_unknown_exports_volume "$CURRENT"
   log "Rollback concluído: no ar $CURRENT"
 }
 

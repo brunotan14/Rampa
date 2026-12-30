@@ -26,6 +26,8 @@ defmodule RampaWeb.Router do
     get "/audits/:audit_id/pages/:id", PageController, :show
     get "/audits/:audit_id/findings", FindingController, :index
     get "/audits/:audit_id/findings/:id", FindingController, :show
+    get "/audits/:id/export.json", ExportController, :show
+    get "/exports/schemas/1.json", ExportController, :schema
 
     get "/wcag/criteria", WcagController, :index
     get "/axe/messages", AxeMessagesController, :index
