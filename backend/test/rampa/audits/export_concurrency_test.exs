@@ -458,7 +458,11 @@ defmodule Rampa.Audits.ExportConcurrencyTest do
       Process.exit(old, :kill)
 
       assert_receive {:DOWN, ^gen_ref, :process, ^generator, _}, 5_000
-      assert_receive {:DOWN, ^owner_ref, :process, ^owner, :killed}, 5_000
+      # Corrida: o supervisor mata o gerador antes de o novo coordenador registrar o nome. O dono
+      # então ou leva `:kill` de `stop_previous_owners`, ou termina sozinho (`:normal`) porque o
+      # `release` virou no-op com o coordenador fora do ar. A invariante é "o dono foi encerrado",
+      # não o motivo; por isso qualquer motivo do `:DOWN` vale.
+      assert_receive {:DOWN, ^owner_ref, :process, ^owner, _reason}, 5_000
       eventually(fn -> Process.whereis(Coordinator) not in [nil, old] end)
 
       assert Coordinator.status() == :free
