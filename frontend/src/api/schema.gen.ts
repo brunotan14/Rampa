@@ -122,6 +122,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/audits/{id}/export.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Exporta o relatório completo em JSON
+         * @description Relatório completo de uma auditoria concluída (RF-RA016): resumo, pontuação, cobertura, todas as páginas com as regras aprovadas e todos os achados, sem filtro nem paginação, com os textos em português e as referências WCAG/eMAG. Só dados públicos. O documento segue o JSON Schema de `externalDocs` (versão em `schema_version`). Os cabeçalhos de sucesso só saem com o arquivo completo pronto.
+         */
+        get: operations["exportAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/axe/messages": {
         parameters: {
             query?: never;
@@ -134,6 +154,26 @@ export interface paths {
          * @description Título e orientação de correção em português do Brasil para cada regra do axe, por `rule_id`. Sem parâmetros. O cliente busca uma vez por sessão e aplica só aos achados de origem `axe` e às regras aprovadas; regra ausente, ou qualquer falha, mostra os textos originais do axe.
          */
         get: operations["listAxeMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exports/schemas/1.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * JSON Schema do relatório exportado
+         * @description JSON Schema draft-07, autocontido, da versão 1 do relatório exportado (`schema_version` "1"). Conteúdo fixo, igual para todas as auditorias.
+         */
+        get: operations["getReportExportSchema"];
         put?: never;
         post?: never;
         delete?: never;
@@ -341,6 +381,36 @@ export interface components {
                  * @enum {string}
                  */
                 code: "dns_error";
+                /** @description Mensagem em português do Brasil, pronta para exibir. */
+                message: string;
+            };
+        };
+        /**
+         * ExportNotReady
+         * @description A auditoria não está concluída (`queued`, `running`, `failed` ou `cancelled`): o relatório completo só é exportado de uma auditoria `completed`.
+         */
+        ExportNotReady: {
+            error: {
+                /**
+                 * @description Código estável do erro, para o cliente decidir o que fazer.
+                 * @enum {string}
+                 */
+                code: "export_not_ready";
+                /** @description Mensagem em português do Brasil, pronta para exibir. */
+                message: string;
+            };
+        };
+        /**
+         * ExportUnavailable
+         * @description Não foi possível preparar o arquivo agora (outra exportação em andamento, falta de espaço ou preparação acima do prazo). Passageiro: dá para tentar de novo.
+         */
+        ExportUnavailable: {
+            error: {
+                /**
+                 * @description Código estável do erro, para o cliente decidir o que fazer.
+                 * @enum {string}
+                 */
+                code: "export_unavailable";
                 /** @description Mensagem em português do Brasil, pronta para exibir. */
                 message: string;
             };
@@ -654,6 +724,13 @@ export interface components {
                  */
                 retry_after: string;
             };
+        };
+        /**
+         * ReportExport
+         * @description Relatório completo da auditoria (RF-RA016). A estrutura é definida só pelo JSON Schema publicado em `GET /api/exports/schemas/1.json` (draft-07, versão do formato em `schema_version`); esta especificação não a repete.
+         */
+        ReportExport: {
+            [key: string]: unknown;
         };
         /**
          * SeverityTotals
@@ -1030,6 +1107,71 @@ export interface operations {
             };
         };
     };
+    exportAudit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id da auditoria (UUID na forma canônica). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Relatório completo */
+            200: {
+                headers: {
+                    /** @description Sempre `no-store, no-transform`: nada em cache, e nenhum proxy comprime ou altera o corpo (o cliente confere o tamanho recebido com o `Content-Length`). Sem `Content-Encoding`. */
+                    "Cache-Control": "no-store, no-transform";
+                    /** @description Sempre `attachment; filename="rampa-auditoria-<uuid>.json"`, com o id canônico da auditoria. */
+                    "Content-Disposition": string;
+                    /** @description Tamanho do documento completo, em bytes. */
+                    "Content-Length": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportExport"];
+                };
+            };
+            /** @description Auditoria não encontrada */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditNotFound"];
+                };
+            };
+            /** @description Auditoria não concluída */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportNotReady"];
+                };
+            };
+            /** @description Erro inesperado */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+            /** @description Exportação indisponível agora */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportUnavailable"];
+                };
+            };
+        };
+    };
     listAxeMessages: {
         parameters: {
             query?: never;
@@ -1046,6 +1188,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AxeMessagesResponse"];
+                };
+            };
+        };
+    };
+    getReportExportSchema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JSON Schema draft-07 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/schema+json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
